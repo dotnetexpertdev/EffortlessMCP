@@ -1,0 +1,13 @@
+@page "/signin"
+@model SignInModel
+@{ ViewData["Title"] = "Sign in"; }
+@if (!Model.Available) { <p>No operator is set up on this server. Sign-in with accounts arrives in a later version.</p> }
+else
+{
+    <p>This proof version has one operator. The secret is in the file that was named when the server started.</p>
+    <form method="post" class="card narrow">@Html.AntiForgeryToken()
+        <input type="hidden" name="next" value="@Model.Next">
+        <label for="secret">Operator secret</label><input id="secret" name="secret" type="password" autocomplete="current-password" required>
+        <button>Sign in</button>
+    </form>
+}

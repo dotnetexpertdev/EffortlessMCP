@@ -1,0 +1,13 @@
+@page "/start"
+@model StartModel
+@{ ViewData["Title"] = "Make an API ready for AI"; }
+<p>Step 1 of 2. Give the OpenAPI (Swagger) description of the API. Nothing is called yet.</p>
+<form method="post" enctype="multipart/form-data" class="card narrow">@Html.AntiForgeryToken()
+    <label for="name">Name</label><input id="name" name="name" value="@Model.Name" maxlength="100" required>
+    <label for="address">Link to the description</label><p class="hint" id="ah">For example https://api.example.com/openapi.json</p><input id="address" name="address" type="url" value="@Model.Address" aria-describedby="ah">
+    <label for="file">Or a file</label><input id="file" name="file" type="file">
+    <label for="server">API address (optional)</label><p class="hint" id="sh">Only if the description does not say it, or says a wrong one.</p><input id="server" name="server" type="url" value="@Model.Server" aria-describedby="sh">
+    <label class="check"><input type="checkbox" id="permission" name="permission" value="true"> I am allowed to use this API in this way.</label>
+    <button>Read the API</button>
+</form>
+@if (Model.Ready.Count > 0) { <h2>Your APIs</h2><ul class="cards">@foreach (var (n, l) in Model.Ready) { <li><a href="@l"><strong>@n</strong></a></li> }</ul> }

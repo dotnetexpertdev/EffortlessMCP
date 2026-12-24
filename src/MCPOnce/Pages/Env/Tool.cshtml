@@ -1,0 +1,84 @@
+@page "/o/{org}/{project}/{env}/tools/{id}"
+@model MCPOnce.Pages.Env.ToolModel
+@{ var t = Model.Tool; var op = t.Operation; ViewData["Title"] = t.Title; ViewData["At"] = "tools"; }
+<p><code class="big">@t.Name</code> <span class="tag">@t.State</span> <span class="tag @(Risk.Rank(t.Risk) switch { 0 or 1 => "good", 2 => "warn", _ => "bad" })">@t.Risk</span></p>
+@if (t.NameNote is { } nn) { <p class="quiet">The name has a suffix. @nn</p> }
+@if (t.Pending is { } ch && !t.IsNew)
+{
+    <section class="card warnbox"><h2>The API changed</h2><p>@(t.State == "Quarantined" ? "The approved version no longer fits the API, so this tool is withdrawn until you approve the new one." : "The approved version stays in use until you approve the new one.") Result: <strong>@ch.Result</strong>.</p>
+    <div class="scroll" tabindex="0" role="region" aria-label="Changes"><table><thead><tr><th scope="col">Change</th><th scope="col">Where</th><th scope="col">Before</th><th scope="col">Now</th></tr></thead><tbody>@foreach (var c in ch.Changes) { <tr><td>@c.Type</td><td>@c.Location</td><td>@c.Old</td><td>@c.New</td></tr> }</tbody></table></div></section>
+}
+<section class="card"><h2>What it does</h2>
+    <dl class="facts"><div><dt>Request</dt><dd><code>@op.Method @op.Path</code> on <code>@(Model.Destination?.Origin ?? "no address yet")@Model.Destination?.BasePath</code></dd></div>
+    <div><dt>Description for AI hosts</dt><dd class="text">@(t.Choices.Description ?? ToolBuilder.Description(op))</dd></div>
+    <div><dt>Sign-in</dt><dd>@(op.Security is null ? "The document does not say" : op.Security.Count == 0 ? "None" : string.Join(" or ", op.Security.Select(s => s.Schemes.Count == 0 ? "none" : string.Join(" and ", s.Schemes.Select(x => x.Value.Count == 0 ? x.Key : $"{x.Key} ({string.Join(", ", x.Value)})")))))</dd></div>
+    <div><dt>Source</dt><dd>@op.Pointer in <a href="@Model.Base/report/@t.SnapshotId">version @Model.Snapshot.Number</a>, read @BasePage.When(Model.Snapshot.Origin.FetchedAt)<br><span class="quiet">SHA-256 <code>@Model.Snapshot.RawHash</code></span></dd></div></dl>
+    @if (t.Suspicious.Count > 0) { <p class="errors">The text of this operation looks like instructions to an AI: @string.Join("; ", t.Suspicious). Check it before you approve.</p> }
+    <h3>Inputs</h3>
+    @if (op.Parameters.Count == 0 && op.Body is null) { <p>None.</p> } else {
+    <div class="scroll" tabindex="0" role="region" aria-label="Inputs"><table><thead><tr><th scope="col">Name</th><th scope="col">Sent in</th><th scope="col">Type</th><th scope="col">Needed</th><th scope="col">Description</th></tr></thead><tbody>
+    @foreach (var p in op.Parameters) { <tr><td><code>@p.Name</code></td><td>@p.In</td><td>@Importer.TopType(p.Schema)</td><td>@(p.Required ? "yes" : "no")</td><td>@p.Description</td></tr> }
+    @if (op.Body is { } b) { foreach (var n in Model.BodyFields) { <tr><td><code>@n.Name</code></td><td>body</td><td>@n.Type</td><td>@(n.Required ? "yes" : "no")</td><td>@n.Description</td></tr> } if (Model.BodyFields.Count == 0) { <tr><td><code>body</code></td><td>body</td><td>@Importer.TopType(b.Schema)</td><td>@(b.Required ? "yes" : "no")</td><td>@b.MediaType</td></tr> } }
+    </tbody></table></div> }
+    <h3>Answers</h3><p>@string.Join(", ", op.Responses.Select(r => $"{r.Status} {r.MediaType ?? r.Kind}"))</p>
+    <h3>Why this risk class</h3><ul>@foreach (var r in t.Reasons) { <li>@r.Evidence</li> }@if (t.Decision is { } d) { <li><strong>Set to @d.Risk by @d.By</strong> on @BasePage.When(d.At): @d.Reason@(d.Stale ? " The API changed after this decision, so the rules apply again. Check it and decide again." : "")</li> }</ul>
+</section>
+@if (Model.May(Act.EditDraft))
+{
+<section class="card"><h2>Decide</h2><div class="row">
+    @if (t.State is "Discovered" or "Quarantined" || t.Pending is not null) { <form method="post" asp-page-handler="Approve">@Html.AntiForgeryToken()<input type="hidden" name="fingerprint" value="@t.Fingerprint"><button>@(t.Pending is not null && !t.IsNew ? "Approve the new version" : "Approve this tool")</button></form> }
+    @if (t.State == "Approved") { <form method="post" asp-page-handler="Withdraw">@Html.AntiForgeryToken()<button class="second">Withdraw approval</button></form> }
+    @if (t.State == "Approved" && Model.May(Act.EmergencyDisable)) { <form method="post" asp-page-handler="Disable">@Html.AntiForgeryToken()<button class="danger">Disable now</button></form> }
+    @if (t.State == "Disabled" && Model.May(Act.ReEnable)) { <form method="post" asp-page-handler="Enable">@Html.AntiForgeryToken()<button>Allow again</button></form> }
+</div><p class="hint">Approving and withdrawing take effect with the next release. Disabling stops calls at once.</p></section>
+}
+@if (Model.May(Act.ClassifyRisk))
+{
+<section class="card"><h2>Risk class</h2><form method="post" asp-page-handler="Classify" class="narrow">@Html.AntiForgeryToken()
+    <label for="risk">Class</label><select id="risk" name="risk">@foreach (var r in Risk.All.Where(r => r != Risk.Unknown)) { <option selected="@(t.Risk == r)">@r</option> }</select>
+    <label for="reason">Reason</label><input id="reason" name="reason" minlength="10" maxlength="500" aria-describedby="reason-hint"><span class="hint" id="reason-hint">At least 10 characters.</span><button class="second">Set class</button></form>
+    @if (t.Risk == Risk.ReadPublic) { <form method="post" asp-page-handler="Public">@Html.AntiForgeryToken()<input type="hidden" name="on" value="@(t.Choices.Public ? "false" : "true")"><button class="second">@(t.Choices.Public ? "Stop offering it without sign-in" : "Offer it without sign-in")</button></form> }
+</section>
+}
+@if (Model.May(Act.EditDraft))
+{
+<section class="card"><h2>Settings</h2><form method="post" asp-page-handler="Settings" class="narrow">@Html.AntiForgeryToken()<input type="hidden" name="fingerprint" value="@t.Fingerprint"><input type="hidden" name="address" value="@(Model.Destination is { } to ? to.Origin + to.BasePath : "")">
+    <label for="timeout">Time limit in seconds</label><input id="timeout" name="timeout" inputmode="numeric" value="@t.Choices.TimeoutSeconds" aria-describedby="timeout-hint"><span class="hint" id="timeout-hint">For the whole call, from 1 to 120. Some AI hosts stop waiting after 60.</span>
+    @if (Model.May(Act.ClassifyRisk))
+    {
+        <label for="groups">Only for these groups</label><textarea id="groups" name="groups" rows="2" aria-describedby="groups-hint">@string.Join("\n", t.Choices.Groups ?? [])</textarea><span class="hint" id="groups-hint">One on each line, as your sign-in service names them. Leave empty for everyone with access. Access keys have no groups.</span>
+        <label for="repeat">If a call fails part way</label><select id="repeat" name="repeat"><option value="" selected="@(t.Choices.Idempotency is null)">Do not try again</option>@if (Risk.IsRead(t.Risk)) {<option value="safe" selected="@(t.Choices.Idempotency == "safe")">Try again: I confirmed that it only reads</option>}<option value="idempotent" selected="@(t.Choices.Idempotency == "idempotent")">Try again: repeating has no further effect</option><option value="key-supported" selected="@(t.Choices.Idempotency == "key-supported")">Try again with a key: the API recognises repeats</option></select>
+        <label for="header">Header for that key</label><input id="header" name="header" maxlength="100" value="@t.Choices.IdempotencyHeader" placeholder="Idempotency-Key">
+        <label for="why">Reason, if you allow repeats or name statuses below</label><input id="why" name="why" maxlength="500">
+        <label class="check"><input type="checkbox" name="perUser" value="true" checked="@(t.Choices.AuthMode == "per-user")"> This tool must use each person's own API account</label>
+    }
+    <details id="answer"><summary>How to read this API's answers</summary>
+        <p class="hint">Only needed when the API does something its description does not say. A place in an answer is written like <code>/error/message</code>.</p>
+        <label for="errorFields">Fields that explain a refusal</label><input id="errorFields" name="errorFields" value="@string.Join(", ", t.Choices.ErrorFields ?? [])" placeholder="/error/message"><span class="hint">Shown to the AI host when the API answers 400, 409 or 422. Up to five.</span>
+        <label for="failedItems">List of items that failed</label><input id="failedItems" name="failedItems" value="@t.Choices.PartialErrors" placeholder="/failed">
+        <label for="doneItems">List of items that succeeded</label><input id="doneItems" name="doneItems" value="@t.Choices.PartialSuccesses" placeholder="/created">
+        @if (Risk.IsRead(t.Risk))
+        {
+            <label for="pageFrom">Where the API names the next page</label><input id="pageFrom" name="pageFrom" value="@t.Choices.Page?.Next" placeholder="/next or Link"><span class="hint">A place in the answer, or the word Link for that header.</span>
+            <label for="pageInputs">Inputs that choose a page</label><input id="pageInputs" name="pageInputs" value="@string.Join(", ", t.Choices.Page?.Inputs ?? [])" placeholder="cursor"><span class="hint">Only their values are taken from the API's hint. An address is never followed.</span>
+        }
+        else
+        {
+            <label for="checkTool">Tool that shows whether a change happened</label><input id="checkTool" name="checkTool" value="@t.Choices.StatusCheckTool" placeholder="get_order"><span class="hint">Named to the AI host when a change has no clear answer. It must only read.</span>
+            @if (Model.May(Act.ClassifyRisk)) { <label for="notProcessed">Statuses that mean nothing was changed</label><input id="notProcessed" name="notProcessed" value="@string.Join(", ", t.Choices.NotProcessedStatuses ?? [])" placeholder="503"><span class="hint">Use this only if the API's owner promises it. It needs a reason above.</span> }
+        }
+    </details>
+    <button class="second">Save settings</button></form></section>
+}
+<section class="card" id="preview"><h2>Preview the request</h2><p>Shows exactly what would be sent. Nothing is sent, and no secret is read.</p>
+    <form method="post" action="@Model.Base/tools/@t.Id?handler=Preview#preview">@Html.AntiForgeryToken()<label for="arguments">Inputs as JSON</label><textarea id="arguments" name="arguments" rows="8" spellcheck="false">@(Model.Arguments ?? Model.Example)</textarea><button class="second">Preview</button>
+    @if (Model.May(Act.Test) && Model.Env.Delivery == "hosted") { <button name="call" value="true" formaction="@Model.Base/tools/@t.Id?handler=Call#preview" class="second">Call the API now</button> <span class="hint">@(Risk.IsRead(t.Risk) ? "" : "This tool changes data.")</span> }</form>
+    @if (Model.Preview is { } v)
+    {
+        <h3>Request to @v.Origin in @Model.Env.Name</h3><pre data-preview>@Model.PreviewText</pre>
+        <table><thead><tr><th scope="col">Part</th><th scope="col">Name</th><th scope="col">Value</th><th scope="col">Comes from</th></tr></thead><tbody>@foreach (var p in Model.Parts) { <tr><td>@p.Location</td><td>@p.Name</td><td>@p.Value</td><td>@p.Source</td></tr> }</tbody></table>
+        @if (op.Method != "GET") { <p class="hint">If you copy this and send it yourself, it can change data.</p> }
+    }
+    @if (Model.Result is { } r2) { <h3>Answer</h3><p><span class="tag @(r2.IsError ? "bad" : "good")">@(r2.Code ?? "Success")</span></p><pre>@r2.Text</pre> }
+</section>
+@if (Model.History.Count > 0) { <section class="card"><h2>History</h2><ul>@foreach (var h in Model.History) { <li>@BasePage.When(h.At): @h.Action by @h.Actor <span class="quiet">@h.Detail</span></li> }</ul></section> }

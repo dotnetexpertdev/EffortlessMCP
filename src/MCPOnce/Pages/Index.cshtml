@@ -1,0 +1,15 @@
+@page "/"
+@model IndexModel
+@{ ViewData["Title"] = "Organisations"; }
+<p class="card"><a href="/start"><strong>Make an API ready for AI</strong></a>: the short way, in two steps.</p>
+@if (Model.Items.Count > 0)
+{
+    <ul class="cards">@foreach (var o in Model.Items) { <li><a href="/o/@o.Slug"><strong>@o.Name</strong></a><span>@o.Role</span></li> }</ul>
+}
+else { <p>You are not in an organisation yet. Create one to connect your first API.</p> }
+<section class="card narrow"><h2>New organisation</h2>
+<form method="post">@Html.AntiForgeryToken()
+    <label for="name">Name</label><input id="name" name="name" value="@Model.Name" maxlength="100" required>
+    <label for="slug">Short name</label><p class="hint" id="slug-h">Part of every address. 3 to 40 lowercase letters, digits or hyphens.</p><input id="slug" name="slug" value="@Model.Slug" aria-describedby="slug-h" maxlength="40">
+    <button>Create organisation</button>
+</form></section>

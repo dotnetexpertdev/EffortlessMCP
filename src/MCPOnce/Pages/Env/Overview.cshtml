@@ -1,0 +1,10 @@
+@page "/o/{org}/{project}/{env}"
+@model MCPOnce.Pages.Env.OverviewModel
+@{ ViewData["Title"] = "Overview"; ViewData["At"] = ""; }
+<ol class="steps">
+@foreach (var (done, title, text, link, action) in Model.Steps)
+{
+    <li class="@(done ? "done" : title == Model.Next ? "next" : "")"><h2>@title <span class="tag @(done ? "good" : "")">@(done ? "Done" : title == Model.Next ? "Next" : "To do")</span></h2><p>@text</p>@if (!done || title == "Connect") { <a class="@(title == Model.Next ? "button" : "")" href="@Model.Base/@link">@action</a> }</li>
+}
+</ol>
+@if (Model.Address is { } a) { <section class="card"><h2>MCP address</h2><p><code class="big">@a</code></p><p class="hint">Hosts send an access key in the header <code>Authorization: Bearer</code>. Create one under <a href="@Model.Base/access">Access</a>.</p></section> }

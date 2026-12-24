@@ -1,0 +1,43 @@
+@page "/o/{org}/{project}/{env}/access"
+@model MCPOnce.Pages.Env.AccessModel
+@{ ViewData["Title"] = "Access"; ViewData["At"] = "access"; var hosted = Model.Env.Delivery == "hosted"; }
+@if (Model.NewKey is { } nk) { <div class="card secretbox" role="status" tabindex="-1" data-focus><p><strong>Copy the new access key now. It is not shown again.</strong></p><p><code class="big" data-secret>@nk</code></p></div> }
+<section class="card"><h2>How MCPOnce signs in to your API</h2>
+@if (Model.Destinations.Count == 0) { <p><a href="@Model.Base/apis">Choose an address</a> for an API first.</p> }
+@foreach (var d in Model.Destinations)
+{
+    var c = Model.Credentials.FirstOrDefault(x => x.DestinationId == d.Id); var k = Model.Failed == d.Id ? Model.Kind : c?.Kind ?? Model.Suggest(d.SourceId).Kind; var param = Model.Failed == d.Id ? Model.Parameter : c?.Parameter ?? Model.Suggest(d.SourceId).Parameter;
+    var readers = Model.Readers.Where(t => t.SourceId == d.SourceId).ToList(); var check = c is null ? null : Model.Checks.GetValueOrDefault(c.Name);
+    <h3>@d.SourceName, <code>@d.Origin</code></h3>
+    <p>@if (c is null) { <span class="tag warn">Not set up</span> } else if (!hosted) { <span class="tag">Entered on the runtime</span> <code>@c.Name</code> } else if (Model.Secrets.TryGetValue(c.Name, out var s) && s.Origin == d.Origin) { <span class="tag good">Set</span> <code>@c.Name</code> @($"entered by {s.SetBy} on {BasePage.When(s.SetAt)}")<br>@if (check is null) { <span class="tag warn">Not tested</span> } else { <span class="tag @(check.Result == "accepted" ? "good" : check.Result == "rejected" ? "bad" : "warn")">@(check.Result switch { "accepted" => "The API accepted it", "rejected" => "The API refused it", "unreachable" => "The API could not be reached", _ => "Not proven" })</span> @($"tested with {check.Tool} on {BasePage.When(check.At)}. {check.Message}") } } else { <span class="tag bad">Needs a value</span> <code>@c.Name</code> }</p>
+    @if (Model.May(Act.SetCredential))
+    {
+    <details @(c is null ? "open" : null)><summary>@(c is null ? "Set up" : "Change")</summary>
+    <form method="post" asp-page-handler="Credential" class="narrow">@Html.AntiForgeryToken()<input type="hidden" name="destinationId" value="@d.Id"><input type="hidden" name="origin" value="@d.Origin"><input type="hidden" name="name" value="@(c?.Name ?? Model.NewName(d))">
+        <label for="kind-@d.Id">The API expects</label><select id="kind-@d.Id" name="kind">@foreach (var (v, t) in new[] { ("header", "A key in a header"), ("query", "A key in the address"), ("basic", "Basic (user name and password)"), ("bearer", "A bearer token") }) { <option value="@v" selected="@(k == v)">@t</option> }</select>
+        <label for="parameter-@d.Id">Name of the header or parameter</label><p class="hint" id="ph-@d.Id">Only for a key, for example X-Api-Key. A key in the address can appear in the API's own logs.</p><input id="parameter-@d.Id" name="parameter" value="@param" aria-describedby="ph-@d.Id">
+        @if (hosted) { <label for="secret-@d.Id">Secret</label><p class="hint" id="sh-@d.Id">For Basic, write user:password. It is encrypted and never shown again.</p><input id="secret-@d.Id" name="secret" type="password" autocomplete="off" aria-describedby="sh-@d.Id">
+            if (readers.Count > 0) { <label for="tt-@d.Id">Tool for the test</label><select id="tt-@d.Id" name="testTool"><option value="">Save without a test</option>@foreach (var t in readers) { <option value="@t.Id" selected="@(Model.TestTool == t.Id)">@t.Name</option> }</select>
+            <label for="ti-@d.Id">Its inputs as JSON</label><input id="ti-@d.Id" name="testInput" value="@Model.TestInput" spellcheck="false" placeholder="{&quot;id&quot;: 1}">
+            <label for="te-@d.Id">Field that proves the sign-in</label><input id="te-@d.Id" name="expect" value="@Model.Expect" spellcheck="false" placeholder="/items/0/id" aria-describedby="teh-@d.Id"><p class="hint" id="teh-@d.Id">Some APIs answer 200 for a wrong key too. Name a field that only a correct sign-in returns.</p> } }
+        else { <p>The secret is entered on the computer that runs the runtime and never comes here. After publishing, run <code>mcponce credential set @(c?.Name ?? Model.NewName(d))</code> there. Add <code>--tool</code> with the name of a tool that only reads, and the secret is stored only if the API accepts it.</p> }
+        <label class="check"><input type="checkbox" name="acknowledged" value="true" id="ack-@d.Id" checked="@(c is not null)"> Everyone who may use these tools shares this account's access to the API.</label>
+        <button>Save</button></form></details>
+    if (c is not null && hosted && readers.Count > 0 && Model.Secrets.ContainsKey(c.Name) && Model.May(Act.Test)) { <details><summary>Test the stored secret</summary><form method="post" asp-page-handler="TestCredential" class="narrow" id="check-@c.Name">@Html.AntiForgeryToken()<input type="hidden" name="name" value="@c.Name"><label for="tt-s-@d.Id">Tool for the test</label><select id="tt-s-@d.Id" name="testTool">@foreach (var t in readers) { <option value="@t.Id" selected="@(Model.TestTool == t.Id)">@t.Name</option> }</select>
+        <label for="ti-s-@d.Id">Its inputs as JSON</label><input id="ti-s-@d.Id" name="testInput" value="@Model.TestInput" spellcheck="false" placeholder="{&quot;id&quot;: 1}">
+        <label for="te-s-@d.Id">Field that proves the sign-in</label><input id="te-s-@d.Id" name="expect" value="@Model.Expect" spellcheck="false" placeholder="/items/0/id" aria-describedby="teh-s-@d.Id"><p class="hint" id="teh-s-@d.Id">Some APIs answer 200 for a wrong key too. Name a field that only a correct sign-in returns.</p><button class="second">Test now</button></form></details> }
+    if (c is not null && hosted && Model.Secrets.ContainsKey(c.Name)) { <form method="post" asp-page-handler="RemoveCredential">@Html.AntiForgeryToken()<input type="hidden" name="name" value="@c.Name"><button class="danger">Remove the secret</button></form> }
+    }
+}
+</section>
+<section class="card" id="keys"><h2>Access keys for AI hosts</h2><p>A key lets one host use this environment. It never reaches your API. Tools with high impact are not available to keys.</p>
+@if (Model.Keys.Count > 0) { <div class="scroll" tabindex="0" role="region" aria-label="Access keys"><table><thead><tr><th scope="col">Key</th><th scope="col">Name</th><th scope="col">Allows</th><th scope="col">Ends</th><th scope="col"><span class="sr">Action</span></th></tr></thead><tbody>
+@foreach (var x in Model.Keys) { <tr><td><code>@x.Prefix…</code></td><td>@x.Name</td><td>@string.Join(", ", x.Scopes)</td><td>@(x.RevokedAt is { } r ? $"Revoked {BasePage.When(r)}" : BasePage.When(x.ExpiresAt))</td><td>@if (x.RevokedAt is null && Model.May(Act.ManageRuntimes)) { <form method="post" asp-page-handler="RevokeKey">@Html.AntiForgeryToken()<input type="hidden" name="keyId" value="@x.Id"><button class="danger">Revoke<span class="sr"> @x.Name</span></button></form> }</td></tr> }
+</tbody></table></div> }
+@if (Model.May(Act.ManageRuntimes))
+{
+<form method="post" action="@Model.Base/access?handler=Key" class="narrow">@Html.AntiForgeryToken()<label for="keyName">Name</label><input id="keyName" name="keyName" maxlength="100" value="@Model.KeyName" placeholder="Sales team, Claude">
+    <fieldset id="scopes"><legend>Allows</legend>@foreach (var (s, t) in Model.Scopes) { <label class="check"><input type="checkbox" name="scopes" value="@s" checked="@s.EndsWith(".read", StringComparison.Ordinal)"> @t <span class="quiet">@s</span></label> }</fieldset>
+    <label for="days">Days until it ends</label><input id="days" name="days" type="number" min="1" max="365" value="90"><button>Create key</button></form>
+}
+</section>

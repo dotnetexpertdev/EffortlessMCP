@@ -1,0 +1,34 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.cs]
+indent_style = space
+indent_size = 4
+csharp_style_namespace_declarations = file_scoped:warning
+
+# Each rule below is off for a stated reason.
+# Our identifiers and messages are not localised.
+dotnet_diagnostic.CA1303.severity = none
+# Logging goes through registered [LoggerMessage] events, checked by an architecture test.
+dotnet_diagnostic.CA1848.severity = none
+# Underscores make test names readable.
+dotnet_diagnostic.CA1707.severity = none
+# Nothing here is a public library, so callers are all in this repository.
+dotnet_diagnostic.CA1062.severity = none
+# DTO properties hold arrays and lists by design.
+dotnet_diagnostic.CA1819.severity = none
+dotnet_diagnostic.CA2227.severity = none
+# Failure paths at trust boundaries deliberately catch everything and fail closed.
+dotnet_diagnostic.CA1031.severity = none
+# "Pointer" is the JSON Pointer term, and "Shared" is the folder named in the architecture.
+dotnet_diagnostic.CA1720.severity = none
+dotnet_diagnostic.CA1716.severity = none
+
+[*.{json,yml,yaml,csproj,props,html,css,js}]
+indent_style = space
+indent_size = 2

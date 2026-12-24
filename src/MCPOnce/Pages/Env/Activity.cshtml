@@ -1,0 +1,27 @@
+@page "/o/{org}/{project}/{env}/activity"
+@model MCPOnce.Pages.Env.ActivityModel
+@{ ViewData["Title"] = "Activity"; ViewData["At"] = "activity"; }
+<section class="card"><h2>Checks for changes in your API</h2>
+@if (Model.Runs.Count == 0) { <p>No check has run yet. An API that was imported from an address is checked every minute.</p> } else {
+<div class="scroll" tabindex="0" role="region" aria-label="Checks"><table><thead><tr><th scope="col">When</th><th scope="col">API</th><th scope="col">Result</th><th scope="col">Details</th></tr></thead><tbody>@foreach (var (s, r) in Model.Runs) { <tr><td>@BasePage.When(r.StartedAt)</td><td>@s</td><td><span class="tag @(r.State == "Failed" ? "bad" : r.State == "PendingApproval" ? "warn" : "good")">@(r.State == "PendingApproval" ? "Waiting for you" : r.State)</span></td><td>@r.Code @r.Summary @if (r.State == "PendingApproval") { <a href="@Model.Base/tools?state=Waiting">Review</a> }</td></tr> }</tbody></table></div> }
+</section>
+<section class="card"><h2>Recent calls</h2>
+@if (!Model.May(Act.ViewInvocations)) { <p>Your role does not show calls in this environment.</p> }
+else if (Model.Env.Delivery == "private") { <p>Calls are recorded on your own runtime and are not sent here.</p> }
+else if (Model.Calls.Count == 0) { <p>No calls since this server started.</p> }
+else { <p class="hint">Kept in memory until the server restarts: time, tool, caller, result, status, duration and reference. Answers are never recorded. Inputs are recorded only while an administrator allows it below.</p><div class="scroll" tabindex="0" role="region" aria-label="Calls"><table><thead><tr><th scope="col">When</th><th scope="col">Tool</th><th scope="col">Caller</th><th scope="col">Result</th><th scope="col">API status</th><th scope="col">Time</th><th scope="col">Reference</th></tr></thead><tbody>@foreach (var c in Model.Calls) { <tr><td>@BasePage.When(c.At)</td><td><code>@c.ToolName</code></td><td>@c.PrincipalId@(c.Origin == "test" ? " (test)" : "")</td><td><span class="tag @(c.Code is null ? "good" : "bad")">@(c.Code ?? "Success")</span></td><td>@c.BackendStatus</td><td>@c.Milliseconds ms</td><td><code>@c.CorrelationId</code></td></tr> }</tbody></table></div> }
+</section>
+@if (Model.May(Act.CaptureInputs) && Model.Env.Delivery == "hosted")
+{
+<section class="card" id="capture"><h2>Inputs of calls</h2>
+@if (Model.Env.Type == "Production") { <p>The inputs of calls are never kept in Production.</p> }
+else
+{
+    <p>To find a fault, you can keep the inputs of calls for up to 24 hours. It ends by itself, and the records are deleted 24 hours later.</p>
+    <p class="hint">Recorded: time, tool, reference and the inputs that the tool describes. Removed first: passwords, keys and tokens, names, addresses, e-mail, telephone and similar personal fields, and every field you name here. Free text can still hold personal data, so use test data. The API's answers are never recorded.</p>
+    @if (Model.Capturing) { <p><span class="tag warn">Recording</span> until @BasePage.When(Model.Env.CaptureUntil)</p><form method="post" asp-page-handler="StopCapture">@Html.AntiForgeryToken()<button class="danger">Stop now and delete the records</button></form> }
+    else { <form method="post" asp-page-handler="Capture" class="narrow">@Html.AntiForgeryToken()<label for="hours">Hours</label><input id="hours" name="hours" type="number" min="1" max="24" value="1"><label for="hide">More fields to remove</label><input id="hide" name="hide" placeholder="customer_reference"><button>Keep the inputs of calls</button></form> }
+    @if (Model.Captured.Count > 0) { <div class="scroll" tabindex="0" role="region" aria-label="Inputs of calls"><table><thead><tr><th scope="col">When</th><th scope="col">Tool</th><th scope="col">Inputs</th><th scope="col">Reference</th></tr></thead><tbody>@foreach (var c in Model.Captured) { <tr><td>@BasePage.When(c.At)</td><td><code>@c.Tool</code></td><td><code>@c.Arguments</code></td><td><code>@c.CorrelationId</code></td></tr> }</tbody></table></div> }
+}
+</section>
+}

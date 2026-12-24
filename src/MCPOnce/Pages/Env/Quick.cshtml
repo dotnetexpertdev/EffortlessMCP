@@ -1,0 +1,29 @@
+@page "/o/{org}/{project}/{env}/quick"
+@model MCPOnce.Pages.Env.QuickModel
+@{ ViewData["Title"] = Model.NewKey is null ? $"Choose tools for {Model.Project.Name}" : "Your MCP server is ready"; }
+@if (Model.NewKey is { } key)
+{
+    <section class="card"><h2>Connect your AI application</h2>
+        <dl class="facts"><div><dt>MCP address</dt><dd><code id="mcp">@Model.McpAddress</code></dd></div><div><dt>Access key</dt><dd><code id="key">@key</code></dd></div></dl>
+        <p>The key is shown only now. It works for 90 days.</p>
+        <h3>Claude Code</h3><pre><code>claude mcp add --transport http @Model.ProjectSlug @Model.McpAddress --header "Authorization: Bearer @key"</code></pre>
+        <h3>Cursor, VS Code and others</h3><pre><code>{ "mcpServers": { "@Model.ProjectSlug": { "type": "http", "url": "@Model.McpAddress", "headers": { "Authorization": "Bearer @key" } } } }</code></pre>
+        <p class="hint">VS Code uses the word "servers" instead of "mcpServers".</p>
+    </section>
+}
+else
+{
+<p>Step 2 of 2. The AI can use only what you tick. Start with a few that only read. Tick the others only if the AI may change data.@(Model.Tools.Any(t => t.Recommended) ? " Reads that the API describes well are ticked already." : "")</p>
+@if (Model.Live) { <p>This server is live at <code>@Model.McpAddress</code>. Saving again updates it and makes another key.</p> }
+<form method="post" class="card">@Html.AntiForgeryToken()<input type="hidden" name="origin" value="@Model.Target?.Origin">
+    <label for="find">Find a tool</label><input id="find" type="search" data-filter autocomplete="off" placeholder="for example: notice reads">
+    <fieldset id="tools"><legend>Tools</legend>
+    @foreach (var t in Model.Tools.Where(t => t.State != "Disabled")) { <label class="check"><input type="checkbox" name="pick" value="@t.Id|@t.Fingerprint" checked="@(Model.Picked is { } p ? p.Contains(t.Id) : Model.Live ? t.State == "Approved" : t.Recommended)"> <strong>@t.Name</strong> @t.Title <span class="tag @(t.OneByOne ? "bad" : "")">@(Risk.IsRead(t.Risk) ? "reads" : t.OneByOne ? "check carefully" : "changes data")</span></label> }
+    </fieldset>
+    <h2>Key for the API</h2><p class="hint">Leave this empty if the API needs none@(Model.HasSecret ? ", or to keep the key that is stored" : ""). The AI never sees it, and everyone who has your access key uses the API with it.</p>
+    <label for="kind">How the API expects it</label><select id="kind" name="kind">@foreach (var (k, n) in new[] { ("", "No key"), ("bearer", "Bearer token"), ("header", "Header"), ("query", "Query parameter"), ("basic", "User name and password") }) { <option value="@k" selected="@(Model.Kind == k)">@n</option> }</select>
+    <label for="parameter">Name of the header or parameter</label><input id="parameter" name="parameter" value="@Model.Parameter" maxlength="100">
+    <label for="secret">Key</label><input id="secret" name="secret" type="password" autocomplete="off">
+    <button>Make the MCP server ready</button>
+</form>
+}
