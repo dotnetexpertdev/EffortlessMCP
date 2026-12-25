@@ -46,7 +46,7 @@ public static class Telemetry
 }
 
 /// <summary>What is kept about one call. No arguments and no results.</summary>
-public sealed record InvocationRecord(string CorrelationId, DateTimeOffset At, string Organization, string Project, string Environment, int Release, string ToolId, string ToolName, string PrincipalId, string PrincipalKind, string Origin, string Outcome, string? Code, int? BackendStatus, int Attempts, long Milliseconds, DateTimeOffset? SentAt);
+public sealed record InvocationRecord(string CorrelationId, DateTimeOffset At, string Organization, string Project, string Environment, int Release, string ToolId, string ToolName, string PrincipalId, string PrincipalKind, string Origin, string Outcome, string? Code, int? BackendStatus, int Attempts, long Milliseconds, DateTimeOffset? SentAt, string Risk = "", string? ApprovedBy = null);
 public interface IInvocationSink { void Record(InvocationRecord record); }
 /// <summary>The one exception: for a limited time, outside production, an administrator may keep the inputs of calls without their sensitive fields.</summary>
 public interface IArgumentCapture
@@ -56,7 +56,7 @@ public interface IArgumentCapture
     void Keep(string environment, string correlationId, string tool, string arguments);
 }
 
-/// <summary>The last calls, in memory. Phase 2 adds the stored, searchable log.</summary>
+/// <summary>The last calls, in memory. The hosted service also stores them.</summary>
 public sealed class RecentInvocations : IInvocationSink
 {
     private readonly System.Collections.Concurrent.ConcurrentQueue<InvocationRecord> _q = new();

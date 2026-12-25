@@ -8,12 +8,22 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace MCPOnce.Pages;
 
+/// <summary>Everyday words for the terms that the program uses inside.</summary>
+public static class Words
+{
+    public static string Of(string risk) => risk switch { "read-public" => "Only reads", "read-sensitive" => "Reads private data", "write" => "Changes data", "high-impact" => "Be careful", _ => "Not sure: be careful" };
+    public static string Colour(string risk) => Features.ToolRegistry.Contracts.Risk.Rank(risk) switch { 0 or 1 => "good", 2 => "warn", _ => "bad" };
+    public static string State(string state) => state switch { "Approved" => "Allowed", "Discovered" => "Not allowed", "Waiting" => "New version: check it", "Quarantined" => "Stopped: the API changed", "Disabled" => "Blocked", _ => state };
+}
+
 /// <summary>What every page has: the signed-in person, messages, and one way to show problems.</summary>
 public abstract class BasePage : PageModel
 {
     public List<(string? Field, string Message)> Problems { get; } = [];
     public string? Notice { get; private set; }
     public string UserId => ManagementApi.UserId(User);
+    /// <summary>The one person of a MCPOnce on their own computer. Teams, roles and accounts mean nothing to them.</summary>
+    public bool Alone => User.Identity?.IsAuthenticated == true && UserId == OrganizationService.LocalOperator;
     protected CancellationToken Ct => HttpContext.RequestAborted;
     /// <summary>Loads what the page shows. Called for every GET, and again after a failed change so that entered values stay.</summary>
     protected virtual Task LoadAsync() => Task.CompletedTask;
@@ -26,8 +36,8 @@ public abstract class BasePage : PageModel
     protected async Task<IActionResult> Do(Func<Task<string?>> work, string? field = null, string? to = null)
     {
         if (Problems.Count == 0)
-            try { TempData["notice"] = await work(); return Redirect(to ?? Request.Path + Request.QueryString.ToString().Replace("handler=", "from=", StringComparison.Ordinal)); }
-            catch (CodedException e) when (e.Code is not ("NOT_FOUND" or "PERMISSION_DENIED")) { Problems.Add((field, $"{e.Message} {e.Next}".Trim() + $" ({e.Code})")); }
+            try { var said = await work(); if (Problems.Count == 0) { TempData["notice"] = said; return Redirect(to ?? Request.Path + Request.QueryString.ToString().Replace("handler=", "from=", StringComparison.Ordinal)); } }
+            catch (CodedException e) when (e.Code is not ("NOT_FOUND" or "PERMISSION_DENIED")) { Problems.Add((field, $"{e.Message} {e.Next}".Trim())); }
         Response.StatusCode = 400; ModelState.Clear(); await LoadAsync(); return Page();
     }
     /// <summary>Like <see cref="Do"/>, for results that are shown once and must never be in an address or a cookie.</summary>
@@ -36,6 +46,8 @@ public abstract class BasePage : PageModel
         if (Problems.Count == 0) try { await work(); } catch (CodedException e) when (e.Code is not ("NOT_FOUND" or "PERMISSION_DENIED")) { Problems.Add((field, $"{e.Message} {e.Next}".Trim())); }
         if (Problems.Count > 0) Response.StatusCode = 400; ModelState.Clear(); await LoadAsync(); return Page();
     }
+    /// <summary>Who did something: the one local person is "you", and a key belongs to an AI application.</summary>
+    public static string Who(string? by) => by == OrganizationService.LocalOperator ? "you" : by?.StartsWith("key:", StringComparison.Ordinal) == true ? $"AI application ({by[4..]})" : by ?? "";
     public static string When(DateTimeOffset? t) => t is { } x ? x.ToString("d MMM yyyy HH:mm:ss 'UTC'", System.Globalization.CultureInfo.InvariantCulture) : "never";
 }
 

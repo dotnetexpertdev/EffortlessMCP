@@ -1,6 +1,8 @@
 @{
     var page = (BasePage)ViewContext.ViewData.Model!; var env = page as EnvPage; var org = page as OrgPage; var at = ViewData["At"] as string;
-    (string Key, string Text)[] items = [("", "Overview"), ("apis", "APIs"), ("tools", "Tools"), ("access", "Access"), ("publish", "Publish"), ("runtimes", "Runtimes"), ("activity", "Activity"), ("settings", "Settings")];
+    var easy = env is not null && env.Env.Type == "Development" && env.Env.Delivery == "hosted"; var alone = page.Alone;
+    (string Key, string Text)[] items = [("", "Home"), easy ? ("quick", "What the AI may do") : ("tools", "Tools"), .. env is not null && env.Env.Rules.PerUser ? [("me", "My login")] : Array.Empty<(string, string)>(), ("approvals", "Approvals"), ("activity", "Activity"), ("settings", "Settings")];
+    (string Key, string Text)[] more = [.. easy ? [("tools", "Tools in detail")] : Array.Empty<(string, string)>(), ("readiness", "AI readiness"), ("apis", "API address"), ("access", "Logins and keys"), .. env is not null && !env.Env.Rules.PerUser && !alone ? [("me", "My keys")] : Array.Empty<(string, string)>(), ("publish", "Publish"), ("runtimes", "Own server")];
 }
 <!DOCTYPE html>
 <html lang="en-GB">
@@ -16,11 +18,11 @@
     @if (org is not null)
     {
         <nav class="crumbs" aria-label="You are here"><ol>
-            <li><a href="/o/@org.Organization.Slug">@org.Organization.Name</a></li>
+            <li>@if (alone) { <a href="/start">Your APIs</a> } else { <a href="/o/@org.Organization.Slug">@org.Organization.Name</a> }</li>
             @if (env is not null) { <li>@env.Project.Name</li> }
-        </ol></nav>
+        </ol></nav>@if (!alone) { <a href="/o/@org.Organization.Slug/team">Team</a> }
     }
-    @if (env is not null)
+    @if (env is not null && !alone)
     {
         <nav class="envs" aria-label="Environment">
             @foreach (var e in env.Project.Environments) { <a href="/o/@org!.Organization.Slug/@env.Project.Slug/@e.Slug/@at" class="@(e.Type == "Production" ? "prod" : "")" aria-current="@(e.Id == env.Env.Id ? "true" : null)">@e.Name</a> }
@@ -29,21 +31,24 @@
     @if (User.Identity?.IsAuthenticated == true) { <form method="post" action="/signin?handler=Out" class="out">@Html.AntiForgeryToken()<button class="link">Sign out</button></form> }
 </header>
 @if (env is not null && env.Env.Type == "Production") { <p class="prodbar">You are working in <strong>Production</strong>.</p> }
-@if (env is not null && env.Env.Disabled) { <p class="stopbar" role="status">This environment is <strong>disabled</strong>. Every call is refused.</p> }
+@if (env is not null && env.Env.Disabled) { <p class="stopbar" role="status"><strong>Stopped.</strong> The AI cannot use this API now. <a href="@env.Base/settings#stop">Start it again</a></p> }
 @if (env?.Env.CaptureUntil is { } cu) { <p class="stopbar" role="status">@if (cu > DateTimeOffset.UtcNow) { <text>The inputs of calls are being recorded in @env.Env.Name until @BasePage.When(cu).</text> } else { <text>The recording of call inputs in @env.Env.Name stopped at @BasePage.When(cu).</text> } <a href="@env.Base/activity#capture">Details</a></p> }
 <div class="@(env is null ? "" : "with-nav")">
     @if (env is not null)
     {
         <nav class="side" aria-label="Project">
             <details open data-nav><summary>Menu</summary>
-            <ul>@foreach (var (k, t) in items) { <li><a href="@env.Base/@k" aria-current="@(at == k ? "page" : null)">@t</a></li> }</ul></details>
+            <ul>@foreach (var (k, x) in items) { <li><a href="@env.Base/@k" aria-current="@(at == k ? "page" : null)">@x@if (k == "approvals") { <span class="count" data-count-waiting="@env.Base/approvals?handler=Count" hidden></span> }</a></li> }</ul>
+            <details class="more" open="@more.Any(m => m.Key == at)"><summary>More</summary><ul>@foreach (var (k, x) in more) { <li><a href="@env.Base/@k" aria-current="@(at == k ? "page" : null)">@x</a></li> }
+            @if (alone) { foreach (var e in env.Project.Environments.Where(e => e.Id != env.Env.Id)) { <li><a href="/o/@org!.Organization.Slug/@env.Project.Slug/@e.Slug">@(e.Slug == "development" ? "Back to Development" : $"{e.Name} copy")</a></li> } }</ul></details></details>
         </nav>
     }
     <main id="main" tabindex="-1">
+        @if (env is not null && at != "approvals") { <p class="ask" role="status" data-ask hidden>Your AI is waiting for you. <a href="@env.Base/approvals">See what it wants to do</a></p> }
         <h1>@ViewData["Title"]</h1>
         @if (page.Problems.Count > 0)
         {
-            <div class="errors" role="alert" tabindex="-1" id="problems" data-focus><h2>There is a problem</h2><ul>
+            <div class="errors" role="alert" tabindex="-1" id="problems" data-focus><h2>Please check this</h2><ul>
                 @foreach (var (f, m) in page.Problems) { <li>@if (f is null) { @m } else { <a href="#@f">@m</a> }</li> }
             </ul></div>
         }

@@ -2,6 +2,41 @@
 
 This page covers what is easy to get wrong. `mcponce --help` lists every command. An option such as `--allow-host` can also be given as an environment variable: `MCPONCE_ALLOW_HOST`.
 
+## One command
+
+`mcponce start` prepares the keys, the database and the tables, and starts the program.
+
+| Option | Meaning |
+|---|---|
+| `--local-api <port>` | Allow an API on this computer before anyone enters its link. Rarely needed: entering the link on the first page allows it. Can be repeated |
+| `--port <number>` | The port of MCPOnce, normally 7400 |
+| `--data <folder>` | Where everything is kept |
+| `--database <connection>` | Use this PostgreSQL 18 server in place of the one in the download. The role must be allowed to create roles |
+| `--public-url <https address>` | Run as a server for a team, with accounts. See [Team server](Team-Server.md) |
+| `--owner <e-mail>` | The first person of such a server |
+| `--anthropic-key-file <file>` | Offer "Ask Claude" on the page *AI readiness* |
+
+## Safety rules
+
+On the page *Settings* of each environment. They apply at once and do not need a release. A private runtime does not know them, so an environment cannot move to one, or publish for one, with these rules switched on.
+
+- **When the AI must ask first.** Somebody with the right role allows one exact request, once. Trying a tool yourself on its page does not ask.
+- **Tool search.** The AI gets three tools: find, use a read tool, use a change tool. Add `?view=all` to the MCP address for the whole list, or `?view=search` for the search.
+- **Hide personal data.** By the names of fields, and e-mail addresses anywhere in the answer. A name inside a sentence stays visible.
+- **Each person with their own account.** See [Team server](Team-Server.md).
+
+## Signing in to an API whose tokens end
+
+Under *Logins and keys*: a user name and password that are sent as JSON, OAuth client credentials, or an OAuth refresh token. MCPOnce tries it once before it saves anything, and renews the token shortly before it ends. If the API refuses a token early, that call fails, and the next one signs in again. The failed call is not repeated by itself.
+
+## Test questions with Claude
+
+The check on the page *AI readiness* is free and compares words. If you name a key with `--anthropic-key-file`, a button also asks Claude (`claude-opus-5-6`, or another model with `--anthropic-model`). This costs money on that account, and it sends the questions and the names, descriptions and inputs of the tools to Anthropic, which keeps them for up to 30 days for this model. No tool is run.
+
+## The audit record
+
+Kept for 90 days: time, tool, caller, who allowed it, result, status, duration and reference. No inputs and no answers. Download it as CSV on the page *Activity*.
+
 ## The private runtime
 
 | Command | What it does |

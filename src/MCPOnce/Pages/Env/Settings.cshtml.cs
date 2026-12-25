@@ -20,5 +20,9 @@ public sealed class SettingsModel(OrganizationService o, EgressGuard guard, Host
             await Organizations.UpdateEnvironmentAsync(Actor, Env.Id, etag, null, sync, Env.Policy with { AnonymousAccess = anonymous, Issuers = list }, Ct); return "Saved. What you switched off stops at once. Publish to apply what you switched on.";
         }, "issuer");
     }
+    public Task<IActionResult> OnPostRulesAsync(string? approvals, string? toolSearch, bool maskPersonal, string? maskFields, bool perUser, string? etag) => Do(async () =>
+    {
+        hosted.Know(await Organizations.SetRulesAsync(Actor, Env.Id, etag, new(approvals ?? "", maskPersonal, (maskFields ?? "").Split([',', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries), toolSearch ?? "", perUser), Ct), rules: true); hosted.Wake(); return "Saved. The rules apply from now on.";
+    }, "rules");
     public Task<IActionResult> OnPostStopAsync(bool stop) => Do(async () => { await Organizations.SetDisabledAsync(Actor, Env.Id, stop, Ct); hosted.Wake(); return stop ? "All calls are refused from now on." : "Calls are allowed again."; });
 }

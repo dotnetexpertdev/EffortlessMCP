@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using MCPOnce.Features.Guard.Contracts;
 using MCPOnce.Features.Observability.Contracts;
 using MCPOnce.Features.Security.Contracts;
 using MCPOnce.Features.ToolRegistry.Contracts;
@@ -58,11 +59,16 @@ public static class McpEndpoint
                 }
                 await next(ctx, ct);
             }))
-            .WithListToolsHandler((ctx, _) => ValueTask.FromResult(List(ctx.Services!.GetRequiredService<CallScope>(), ctx.Params?.Cursor, ctx.Services!.GetRequiredService<EndpointOptions>().PageSize)))
+            .WithListToolsHandler((ctx, _) => ValueTask.FromResult(List(ctx.Services!.GetRequiredService<CallScope>(), ctx.Params?.Cursor, ctx.Services!.GetRequiredService<EndpointOptions>().PageSize, ctx.Services!.GetService<ICallGuard>())))
             .WithCallToolHandler(async (ctx, ct) =>
             {
                 var scope = ctx.Services!.GetRequiredService<CallScope>(); var args = JsonSerializer.SerializeToElement(ctx.Params?.Arguments ?? new Dictionary<string, JsonElement>());
-                var o = await ctx.Services!.GetRequiredService<CallPipeline>().RunAsync(scope, ctx.Params?.Name ?? "", args, ct);
+                var name = ctx.Params?.Name ?? "";
+                if (SearchView.Names.Contains(name) && !scope.Snapshot.ByName.ContainsKey(name))
+                {
+                    if (name == SearchView.Find) return SearchView.Search(scope, args); if (SearchView.Unwrap(scope, name, args, out name, out args) is { } wrong) return wrong;
+                }
+                var o = await ctx.Services!.GetRequiredService<CallPipeline>().RunAsync(scope, name, args, ct);
                 if (o.Hidden) throw new McpProtocolException(o.Text, McpErrorCode.InvalidParams);
                 List<ContentBlock> content = [new TextContentBlock { Text = o.Text }];
                 if (o.Warning is not null) content.Add(new TextContentBlock { Text = $"Warning: {o.Warning}" });
@@ -70,21 +76,23 @@ public static class McpEndpoint
             });
     }
 
-    private static ListToolsResult List(CallScope s, string? cursor, int size)
+    private static ListToolsResult List(CallScope s, string? cursor, int size, ICallGuard? guard)
     {
-        var r = s.Snapshot.Release; var visible = s.Snapshot.Sorted.Where(t => PolicyPoint.CanSee(s.Principal, t.Definition, s.PublicView)).ToList(); var from = 0;
+        var r = s.Snapshot.Release; var visible = s.Snapshot.Sorted.Where(t => PolicyPoint.CanSee(s.Principal, t.Definition, s.PublicView)).ToList(); var from = 0; var rules = guard?.Settings(s.Snapshot.Key) ?? GuardSettings.None;
+        if (s.Search ?? rules.Searches(visible.Count)) return new() { Tools = SearchView.Tools(visible.Count), TimeToLive = TimeSpan.FromSeconds(60), CacheScope = s.PublicView ? CacheScope.Public : CacheScope.Private };
         if (cursor is not null)
         {
             var after = ReadCursor(cursor, s) ?? throw new McpProtocolException("The cursor is not valid. The list may have changed. Start again without a cursor.", McpErrorCode.InvalidParams);
             while (from < visible.Count && string.CompareOrdinal(visible[from].Definition.Name, after) <= 0) from++;
         }
         var page = visible.Skip(from).Take(size).ToList();
-        return new() { Tools = [.. page.Select(t => Describe(t.Definition, t.ListedInput))], TimeToLive = TimeSpan.FromSeconds(60), CacheScope = s.PublicView ? CacheScope.Public : CacheScope.Private, NextCursor = from + size < visible.Count ? WriteCursor(s, page[^1].Definition.Name) : null };
+        return new() { Tools = [.. page.Select(t => Describe(t.Definition, t.ListedInput, rules.Masks))], TimeToLive = TimeSpan.FromSeconds(60), CacheScope = s.PublicView ? CacheScope.Public : CacheScope.Private, NextCursor = from + size < visible.Count ? WriteCursor(s, page[^1].Definition.Name) : null };
     }
 
-    private static Tool Describe(ToolDefinition t, JsonElement input) => new()
+    /// <param name="masked">Hidden values no longer have the form that the API describes, so no form is promised.</param>
+    private static Tool Describe(ToolDefinition t, JsonElement input, bool masked) => new()
     {
-        Name = t.Name, Title = t.Title, Description = t.Description, InputSchema = input, OutputSchema = t.OutputSchema,
+        Name = t.Name, Title = t.Title, Description = t.Description, InputSchema = input, OutputSchema = masked ? null : t.OutputSchema,
         Annotations = new() { Title = t.Title, ReadOnlyHint = Risk.IsRead(t.Risk), DestructiveHint = Risk.Rank(t.Risk) >= 3, IdempotentHint = t.Idempotency is Idempotency.Safe or Idempotency.Idempotent, OpenWorldHint = false },
     };
 
@@ -159,12 +167,13 @@ public sealed class McpGate(RequestDelegate next, EndpointOptions options, Catal
             else principal = await auth.AuthenticateAsync(authorization, e.Snapshot, e.Access, Resource(c, options), c.RequestAborted);
         }
         if (principal is null) { Challenge(c, 401, null, ReadScopes(e.Snapshot)); return; }
+        catalogues.Seen[key!] = time.GetUtcNow();
 
         var (body, tooLarge) = await ReadAsync(c.Request, c.RequestAborted);
         if (tooLarge) { c.Response.StatusCode = 413; await c.Response.WriteAsJsonAsync(new { code = "INPUT_TOO_LARGE", message = "The request is larger than 256 KiB." }); return; }
         if (MissingScopes(body, e.Snapshot, principal, publicView) is { Count: > 0 } missing) { log.Denied(correlation, "scope-missing", e.Snapshot.Key, null); Challenge(c, 403, "insufficient_scope", missing); return; }
 
-        scope.Snapshot = e.Snapshot; scope.Access = e.Access; scope.Now = () => catalogues.Get(key!)?.Access; scope.Principal = principal; scope.CorrelationId = correlation; scope.PublicView = publicView; scope.Accepted = time.GetUtcNow();
+        scope.Snapshot = e.Snapshot; scope.Access = e.Access; scope.Now = () => catalogues.Get(key!)?.Access; scope.Principal = principal; scope.CorrelationId = correlation; scope.PublicView = publicView; scope.Search = c.Request.Query["view"].ToString() switch { "search" => true, "all" => false, _ => null }; scope.Accepted = time.GetUtcNow();
         // No revision gets a session here. For the current one the header has no meaning. In the earlier ones it says "continue my session", and the
         // answer to a session that does not exist is 404: the client then starts again instead of believing that something was kept for it.
         if (c.Request.Headers.ContainsKey("Mcp-Session-Id") && string.CompareOrdinal(c.Request.Headers["MCP-Protocol-Version"].ToString(), "2026-") < 0) { log.Denied(correlation, "session-unknown", e.Snapshot.Key, null); c.Response.StatusCode = 404; await c.Response.WriteAsJsonAsync(new { code = "NOT_FOUND", message = "This session does not exist. Send initialize again, without a session identifier." }); return; }
@@ -198,7 +207,8 @@ public sealed class McpGate(RequestDelegate next, EndpointOptions options, Catal
         {
             using var d = JsonDocument.Parse(body); var root = d.RootElement;
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("method", out var m) || m.ValueKind != JsonValueKind.String || m.GetString() != "tools/call" || !root.TryGetProperty("params", out var ps) || ps.ValueKind != JsonValueKind.Object || !ps.TryGetProperty("name", out var n) || n.ValueKind != JsonValueKind.String) return null;
-            return s.ByName.TryGetValue(n.GetString()!, out var t) && PolicyPoint.CanSee(p, t.Definition, publicView) && !t.Definition.Scopes.All(p.Scopes.Contains) ? t.Definition.Scopes : null;
+            var name = n.GetString()!; if (name is SearchView.Read or SearchView.Change && !s.ByName.ContainsKey(name) && ps.TryGetProperty("arguments", out var inner) && inner.ValueKind == JsonValueKind.Object && inner.TryGetProperty("name", out var real) && real.ValueKind == JsonValueKind.String) name = real.GetString()!;
+            return s.ByName.TryGetValue(name, out var t) && PolicyPoint.CanSee(p, t.Definition, publicView) && !t.Definition.Scopes.All(p.Scopes.Contains) ? t.Definition.Scopes : null;
         }
         catch (JsonException) { return null; }
     }

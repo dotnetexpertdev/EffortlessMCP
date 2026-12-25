@@ -214,6 +214,13 @@ public sealed class CatalogueService(Tenancy tenancy, ConfigSigner signer, TimeP
     }, ct);
     private static string Reason(string? text) => UntrustedText.Clean(text?.Trim() ?? "", 500).Text is { Length: >= 10 } r ? r : throw new CodedException("INPUT_INVALID", "Give a reason of at least 10 characters.");
 
+    /// <summary>The words that AI hosts see. Empty: what the API's description says.</summary>
+    public Task SetTextAsync(Actor a, string toolId, string? title, string? description, CancellationToken ct) => EditAsync(a, toolId, Act.EditDraft, (db, t, _) =>
+    {
+        static string? T(string? s, int max) => string.IsNullOrWhiteSpace(s) ? null : s.Trim().Length > max ? throw new CodedException("INPUT_INVALID", $"The text is longer than {max} characters.") : UntrustedText.Clean(s.Trim(), max).Text;
+        t.Choices = Write(Read<StoredChoices>(t.Choices) with { Title = T(title, 100), Description = T(description, 1000) }); Note(db, a.OrganizationId, t.Id, "text", T(description, 1000) ?? "as the API describes it", a.Id);
+    }, ct);
+
     /// <summary>Changes how a tool is called. Repeat safety and who may use it are security decisions; the time limit is not.</summary>
     public Task SetSettingsAsync(Actor a, string toolId, ToolSettings s, CancellationToken ct) => EditAsync(a, toolId, Act.EditDraft, (db, t, env) =>
     {
@@ -298,8 +305,8 @@ public sealed class CatalogueService(Tenancy tenancy, ConfigSigner signer, TimeP
     private static ToolDefinition Build(ToolRow t, DestinationRow d, IReadOnlyList<CredentialInfo> creds, EnvironmentInfo env, string snapshotHash, List<Problem> problems)
     {
         var op = Read<Operation>(t.Operation); var c = Read<StoredChoices>(t.Choices); var cred = creds.FirstOrDefault(x => x.DestinationId == d.Id);
-        if (c.AuthMode == "per-user") problems.Add(new($"{t.Name} must use each person's own API account, so a shared credential is not allowed. Sign-in to an API for each person is not available yet.", t.Id, "credentials"));
-        var service = c.AuthMode is { } m ? m == "service" : NeedsAuth(op) || (op.Security is null && cred is not null && !c.Public);
+        if (c.AuthMode == "per-user" && !env.Rules.PerUser) problems.Add(new($"{t.Name} must use each person's own API account. Switch on 'each person signs in to the API' under Settings, or change this tool.", t.Id, "credentials"));
+        var service = c.AuthMode is { } m ? m is "service" or "per-user" : NeedsAuth(op) || (op.Security is null && cred is not null && !c.Public);
         if (service && cred is null) problems.Add(new($"{t.Name} needs a credential for {d.Origin}, and none is set up.", t.Id, "credentials"));
         var word = t.Risk switch { Risk.ReadPublic or Risk.ReadSensitive => "read", Risk.Write => "write", _ => "high-impact" };
         return ToolBuilder.Build(op, new(t.Id, t.Name, t.Risk, d.Id, service ? new("service", cred?.Name ?? "missing") : new("none"), c.Title, c.Description, c.Strict, c.Idempotency, c.IdempotencyHeader, c.Fixed, c.Scopes ?? (c.Public ? [] : [$"{env.ProjectSlug}.{word}"]), c.Groups, c.Public, c.TimeoutSeconds, c.ErrorFields, c.PartialErrors, c.PartialSuccesses, c.NotProcessedStatuses, c.StatusCheckTool, c.DecimalStrings, c.Page), new(t.SourceId, t.SnapshotId, snapshotHash, op.Pointer));
@@ -321,7 +328,8 @@ public sealed class CatalogueService(Tenancy tenancy, ConfigSigner signer, TimeP
         var used = tools.Select(t => t.Request.DestinationId).ToHashSet(); var refs = tools.Select(t => t.Auth.CredentialRef).ToHashSet();
         var candidate = new CatalogueRelease(CatalogueRelease.CurrentSchema, env.OrganizationSlug, env.ProjectSlug, env.Slug, 0, [.. dests.Where(d => used.Contains(d.Id)).OrderBy(d => d.Id, StringComparer.Ordinal).Select(d => new Destination(d.Id, d.Name, d.Origin, d.BasePath))], [.. creds.Where(c => refs.Contains(c.Name)).Select(c => new CredentialPlacement(c.Name, c.Kind, c.Parameter, c.DestinationId))], env.Policy, tools);
         if (!problems.Any(p => p.Area == "credentials")) problems.AddRange(Snapshot.Problems(candidate).Select(p => new Problem(p, rows.FirstOrDefault(r => p.StartsWith(r.Name + ":", StringComparison.Ordinal))?.Id)));
-        if (env.Delivery == "hosted" && SecretOrigins is { } get)
+        if (env.Delivery == "private" && (env.Rules.Approvals != "off" || env.Rules.Masks || env.Rules.PerUser)) problems.Add(new("A private runtime cannot ask a person first, hide personal data or use each person's own account. Switch these rules off under Settings, or let MCPOnce itself serve this environment.", null, "settings"));
+        if (env.Delivery == "hosted" && !env.Rules.PerUser && SecretOrigins is { } get)
         {
             var set = await get(org, envId, ct); foreach (var c in candidate.Credentials) if (!set.TryGetValue(c.Ref, out var o)) problems.Add(new($"The credential '{c.Ref}' has no value yet.", null, "credentials")); else if (o != candidate.Destinations.First(d => d.Id == c.DestinationId).Origin) problems.Add(new($"The credential '{c.Ref}' was entered for {o}. Enter it again for the new address.", null, "credentials"));
         }
@@ -427,6 +435,7 @@ public sealed class CatalogueService(Tenancy tenancy, ConfigSigner signer, TimeP
         {
             await LockAsync(db, a.OrganizationId, environmentId, ct); var env = await OrganizationService.FindAsync(db, a.OrganizationId, environmentId, ct);
             var r = await db.Set<ReleaseRow>().AsNoTracking().SingleOrDefaultAsync(x => x.OrganizationId == a.OrganizationId && x.EnvironmentId == environmentId && x.Id == releaseId, ct) ?? throw Tenancy.NotFound(); var content = Open(r); Permissions.Demand(a, ToPublish(env, content), env.Type);
+            if (env.Delivery == "private" && (env.Rules.Approvals != "off" || env.Rules.Masks || env.Rules.PerUser)) throw new CodedException("CONFLICT", "A private runtime cannot keep the safety rules of this environment.", "Switch them off under Settings first.");
             // The release can be from a time when the environment was private and any port was fine.
             if (env.Delivery == "hosted") foreach (var u in content.Destinations.Select(d => d.Origin).Concat(content.Policy.Issuers.SelectMany(i => new[] { i.Issuer, i.MetadataUrl }))) if (Uri.TryCreate(u, UriKind.Absolute, out var at)) Permissions.DemandPort(a, at);
             await db.Database.ExecuteSqlAsync($"select 1 from tool_registry.draft where organization_id = {a.OrganizationId} and environment_id = {environmentId} for update", ct); // an edit takes this row before the tools, so a restore does too

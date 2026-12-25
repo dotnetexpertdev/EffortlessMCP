@@ -1,8 +1,16 @@
 # Starts MCPOnce on this computer and opens it in the browser. Close the window or press Ctrl+C to stop it. Your data is kept.
-# -LocalApi 5000 also allows an API on this computer: http://127.0.0.1:5000. Several: -LocalApi 5000,5001
 param([int]$Port = 7400, [string[]]$LocalApi = @(), [switch]$NoBrowser)
 $ErrorActionPreference = 'Stop'; $home2 = Join-Path $env:LOCALAPPDATA 'MCPOnce'; $keys = Join-Path $home2 'keys'; $exe = Join-Path $PSScriptRoot 'src\MCPOnce\bin\Debug\net10.0\mcponce.exe'
-if (-not (Test-Path $exe)) { Write-Host 'Building MCPOnce for the first time...'; dotnet build "$PSScriptRoot\src\MCPOnce" -v q --nologo; if ($LASTEXITCODE -ne 0) { throw 'The build failed.' } }
+$open = {
+    # The link signs the browser in. It works once, only on this computer, and for two minutes.
+    param($u, $file, $tries) for ($i = 0; $i -lt $tries; $i++) {
+        try { if ((Invoke-WebRequest "$u/health/ready" -UseBasicParsing -TimeoutSec 2).Content -ne 'ready') { throw 'not yet' } } catch { if ($i -lt $tries - 1) { Start-Sleep 1 }; continue }
+        $t = "$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())-$([guid]::NewGuid().ToString('N'))"; $h = New-Object Security.Cryptography.HMACSHA256 (, [Text.Encoding]::UTF8.GetBytes([IO.File]::ReadAllText($file).Trim()))
+        $code = "$t-$(-join ($h.ComputeHash([Text.Encoding]::UTF8.GetBytes("mcponce-open|$t")) | ForEach-Object { $_.ToString('x2') }))"; Start-Process "$u/signin?handler=Open&code=$code"; return $true }
+    return $false
+}
+if ((Test-Path "$keys\operator.txt") -and -not $NoBrowser -and (& $open "http://127.0.0.1:$Port" "$keys\operator.txt" 1)) { Write-Host 'MCPOnce is running already. It opens in your browser.'; return }
+Write-Host 'Building MCPOnce...'; dotnet build "$PSScriptRoot\src\MCPOnce" -v q --nologo; if ($LASTEXITCODE -ne 0) { throw 'The build failed. If MCPOnce is running already, close its window first.' }
 function Invoke-Docker { $ErrorActionPreference = 'Continue'; $o = & docker @args 2>$null; if ($LASTEXITCODE -ne 0) { throw "Docker could not do: $($args[0]). Is Docker Desktop running?" }; $o }
 $null = New-Item -ItemType Directory -Force $home2
 if (-not (Test-Path "$keys\operator.txt")) { & $exe keys init $keys; if ($LASTEXITCODE -ne 0) { throw 'The keys could not be made.' } }
@@ -15,6 +23,6 @@ $env:ASPNETCORE_ENVIRONMENT = 'Development'; $env:MCPONCE_DATABASE = "Host=127.0
 & $exe migrate --app-password-file "$home2\app.txt"; if ($LASTEXITCODE -ne 0) { throw 'The database could not be prepared.' }
 $env:MCPONCE_DATABASE = "Host=127.0.0.1;Port=7656;Username=mcponce_app;Password=$app;Database=postgres"; $env:MCPONCE_KEY_SERVICE = "file:$keys\vault.key"; $env:MCPONCE_SIGNING_KEY_FILE = "$keys\signing.pem"; $env:MCPONCE_KEY_SET_FILE = "$keys\keyset.jws"; $env:MCPONCE_TRUST_ROOT = "$keys\root.pub"
 $env:MCPONCE_BOOTSTRAP_SECRET_FILE = "$keys\operator.txt"; $env:MCPONCE_PUBLIC_URL = "http://127.0.0.1:$Port"; $env:MCPONCE_DATA = "$home2\data"; if ($LocalApi) { $env:MCPONCE_FIXTURE = (($LocalApi -join ' ') -split '[ ,]+' | Where-Object { $_ } | ForEach-Object { "127.0.0.1:$_" }) -join ';' }
-Write-Host "`n  MCPOnce:  http://127.0.0.1:$Port/start`n  Password: $([IO.File]::ReadAllText("$keys\operator.txt"))`n`n  Keep this window open.`n" -ForegroundColor Green
-if (-not $NoBrowser) { $null = Start-Job { param($u) for ($i = 0; $i -lt 60; $i++) { try { $null = Invoke-WebRequest "$u/health/ready" -UseBasicParsing -TimeoutSec 2; Start-Process "$u/start"; break } catch { Start-Sleep 1 } } } -ArgumentList $env:MCPONCE_PUBLIC_URL }
+Write-Host "`n  KEEP THIS WINDOW OPEN while you use MCPOnce. Close it to stop.`n`n  If the browser does not open: http://127.0.0.1:$Port/start`n  Password, if you are asked:   $([IO.File]::ReadAllText("$keys\operator.txt"))`n" -ForegroundColor Green
+if (-not $NoBrowser) { $null = Start-Job $open -ArgumentList $env:MCPONCE_PUBLIC_URL, "$keys\operator.txt", 60 }
 & $exe serve --mode hosted --surface all --port $Port

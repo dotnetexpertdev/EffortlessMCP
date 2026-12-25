@@ -7,8 +7,8 @@ public sealed class Options
 {
     private readonly Dictionary<string, List<string>> _values = new(StringComparer.Ordinal);
     public List<string> Words { get; } = [];
-    private static readonly HashSet<string> Flags = ["json", "yes", "help", "code-stdin", "secret-stdin", "no-start"];
-    private static readonly HashSet<string> Known = ["mode", "surface", "data", "logs", "bind", "port", "public-url", "allow-host", "allow-egress", "allow-http", "fixture", "key-file", "trust-root", "management", "accept-file", "label", "project", "env", "database", "control-seconds", "heartbeat-seconds", "page-size", "app-password-file", "key-service", "signing-key-file", "key-set-file", "bootstrap-secret-file", "trusted-proxy", "tool", "input", "expect", .. Flags];
+    private static readonly HashSet<string> Flags = ["json", "yes", "help", "code-stdin", "secret-stdin", "no-start", "no-browser"];
+    private static readonly HashSet<string> Known = ["mode", "surface", "data", "logs", "bind", "port", "public-url", "allow-host", "allow-egress", "allow-http", "fixture", "key-file", "trust-root", "management", "accept-file", "label", "project", "env", "database", "control-seconds", "heartbeat-seconds", "page-size", "app-password-file", "key-service", "signing-key-file", "key-set-file", "bootstrap-secret-file", "trusted-proxy", "tool", "input", "expect", "postgres", "owner", "anthropic-key-file", "anthropic-model", "local-api", .. Flags];
     /// <summary>These could be seen by every user of the computer in the process list.</summary>
     private static readonly HashSet<string> Secret = ["code", "secret", "password", "token", "key"];
 
@@ -27,6 +27,8 @@ public sealed class Options
 
     public string? this[string name] => _values.TryGetValue(name, out var v) ? v[^1] : Setting(name);
     public static string? Setting(string name) => Environment.GetEnvironmentVariable("MCPONCE_" + name.Replace('-', '_').ToUpperInvariant()) is { Length: > 0 } v ? v : null;
+    public void Set(string name, string value) => _values[name] = [value];
+    public void Add(string name, string value) => _values[name] = [.. All(name), value];
     public bool Has(string name) => this[name] is not null;
     public IReadOnlyList<string> All(string name) => _values.TryGetValue(name, out var v) ? v : Setting(name)?.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
     public int Int(string name, int fallback, int min, int max) => this[name] is not { } v ? fallback : int.TryParse(v, out var n) && n >= min && n <= max ? n : throw new UsageException($"--{name} must be a number from {min} to {max}.");

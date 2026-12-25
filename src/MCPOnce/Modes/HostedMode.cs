@@ -5,6 +5,8 @@ using System.Text;
 using System.Xml.Linq;
 using MCPOnce.Features.ApiSources.Contracts;
 using MCPOnce.Features.Credentials.Contracts;
+using MCPOnce.Features.Guard.Contracts;
+using MCPOnce.Features.Identity.Contracts;
 using MCPOnce.Features.McpRuntime.Contracts;
 using MCPOnce.Features.Observability.Contracts;
 using MCPOnce.Features.Organizations.Contracts;
@@ -24,17 +26,18 @@ using Npgsql;
 
 namespace MCPOnce.Modes;
 
-/// <summary>The management plane, the hosted MCP endpoints, or both.</summary>
+/// <summary>The management plane, the hosted MCP endpoints, or both. Self-hosted means: a company's own server, for its own people and APIs.</summary>
 public static class HostedMode
 {
-    public static async Task<int> RunAsync(Options o, string environment, CancellationToken ct = default)
+    public static async Task<int> RunAsync(Options o, string environment, bool selfHosted = false, CancellationToken ct = default)
     {
         var surface = o["surface"] ?? "all"; if (surface is not ("management" or "data" or "all")) throw new UsageException("--surface must be management, data or all.");
         string Need(string name, string what) => o[name] ?? throw new UsageException($"Hosted mode needs {what} (MCPONCE_{name.Replace('-', '_').ToUpperInvariant()}).");
         var connection = Need("database", "a PostgreSQL connection"); var rootKey = Need("key-service", "a key service"); var signing = Need("signing-key-file", "the configuration signing key"); var keySet = Need("key-set-file", "the signed key set"); var bootstrap = o["bootstrap-secret-file"];
         if (bootstrap is not null && !Env.IsProof(environment)) throw new UsageException($"The setting 'bootstrap-secret-file' is not allowed in the environment '{environment}'. Remove it.");
-        // Production needs a managed key service. That provider is not built yet, so a production start is refused instead of using a file.
-        if (!rootKey.StartsWith("file:", StringComparison.Ordinal)) throw new CodedException("PREFLIGHT_FAILED", "This version supports only file:<path> as key service."); if (!Env.IsProof(environment)) throw new CodedException("PREFLIGHT_FAILED", "A key service in a file is allowed only in a Development or Proof environment.");
+        // A service for strangers needs a managed key service, which is not built. A company's own server may keep its key in a file that only it can read.
+        if (!rootKey.StartsWith("file:", StringComparison.Ordinal)) throw new CodedException("PREFLIGHT_FAILED", "This version supports only file:<path> as key service."); if (!selfHosted && !Env.IsProof(environment)) throw new CodedException("PREFLIGHT_FAILED", "A key service in a file is allowed only on a company's own server.", "Use: mcponce start --public-url <https address>");
+        var site = Uri.TryCreate(o["public-url"], UriKind.Absolute, out var pub) ? pub : null; if (selfHosted && (site is null || site.Scheme != "https" && !(site.Scheme == "http" && site.IsLoopback) || site.AbsolutePath != "/")) throw new CodedException("PREFLIGHT_FAILED", "A server for a team needs its https address.", "Set MCPONCE_PUBLIC_URL, for example https://mcp.example.com.");
         var root = Convert.FromBase64String((await File.ReadAllTextAsync(rootKey[5..], ct)).Trim()); if (root.Length != 32) throw new CodedException("PREFLIGHT_FAILED", "The key service file does not hold a 256-bit key.");
 
         var data = new NpgsqlDataSourceBuilder(connection) { ConnectionStringBuilder = { ApplicationName = "mcponce" } }.Build();
@@ -44,11 +47,13 @@ public static class HostedMode
             if (await Migrator.CheckAsync(data, ct) is { } why && !await WaitAsync(o, environment, bind, port, data, why, ct)) return Exit.Ok; await Migrator.RefuseUnsafeRoleAsync(data, ct);
             var b = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [], ContentRootPath = AppContext.BaseDirectory, EnvironmentName = environment }); Common.Configure(b, o);
             b.WebHost.UseKestrelCore().ConfigureKestrel(k => { k.AddServerHeader = false; k.Listen(bind, port); });
-            var guard = new EgressGuard(new(true, o.All("allow-egress"), o.All("allow-http"), Env.IsProof(environment) ? o.All("fixture") : []));
-            var s = b.Services; s.AddSingleton(data).AddSingleton(guard).AddSingleton<CatalogueHost>().AddSingleton<Tenancy>().AddSingleton<IKeyService>(new FileKeyService(root)).AddSingleton(x => new Vault(x.GetRequiredService<Tenancy>(), x.GetRequiredService<IKeyService>(), x.GetRequiredService<TimeProvider>(), x.GetRequiredService<ILogger<Vault>>().CredentialDenied)).AddSingleton<ICredentialSource>(x => x.GetRequiredService<Vault>());
-            s.AddSingleton(new ConfigSigner(await File.ReadAllTextAsync(signing, ct), await File.ReadAllTextAsync(keySet, ct), Product.TrustRoot(o["trust-root"], environment)));
-            s.AddDbContextFactory<PlatformDb>(x => x.UseNpgsql(data)); s.AddSingleton(new EndpointOptions(true, [.. o.All("allow-host"), .. Uri.TryCreate(o["public-url"], UriKind.Absolute, out var pub) ? [pub.Authority] : Array.Empty<string>()], o["public-url"], o.Int("page-size", 1000, 1, 1000)));
-            s.AddSingleton<OrganizationService>().AddSingleton<SpecFetcher>().AddSingleton<SourceService>().AddSingleton<CatalogueService>().AddSingleton<FleetService>().AddSingleton<CaptureService>().AddSingleton<IArgumentCapture>(x => x.GetRequiredService<CaptureService>()).AddSingleton<HostedCatalogue>().AddSingleton<DraftCalls>(); s.AddHostedService(x => x.GetRequiredService<CaptureService>()); s.AddHostedService(x => x.GetRequiredService<HostedCatalogue>());
+            // On its own server a company may name APIs inside its network. Everything private that is not named stays blocked.
+            var guard = new EgressGuard(selfHosted ? new(false, o.All("allow-egress"), o.All("allow-http")) : new(true, o.All("allow-egress"), o.All("allow-http"), Env.IsProof(environment) ? o.All("fixture") : []));
+            var s = b.Services; s.AddSingleton(data).AddSingleton(guard).AddSingleton<CatalogueHost>().AddSingleton<Tenancy>().AddSingleton<IKeyService>(new FileKeyService(root)).AddSingleton(x => new Vault(x.GetRequiredService<Tenancy>(), x.GetRequiredService<IKeyService>(), x.GetRequiredService<TimeProvider>(), x.GetRequiredService<ILogger<Vault>>().CredentialDenied, x.GetRequiredService<ApiSignIn>())).AddSingleton<ApiSignIn>().AddSingleton<ICredentialSource>(x => x.GetRequiredService<Vault>());
+            s.AddSingleton(new ConfigSigner(await File.ReadAllTextAsync(signing, ct), await File.ReadAllTextAsync(keySet, ct), Product.TrustRoot(o["trust-root"], environment, selfHosted)));
+            s.AddDbContextFactory<PlatformDb>(x => x.UseNpgsql(data)); s.AddSingleton(new EndpointOptions(true, [.. o.All("allow-host"), .. site is not null ? [site.Authority] : Array.Empty<string>()], o["public-url"], o.Int("page-size", 1000, 1, 1000)));
+            s.AddSingleton<OrganizationService>().AddSingleton<SpecFetcher>().AddSingleton<SourceService>().AddSingleton<CatalogueService>().AddSingleton<FleetService>().AddSingleton<CaptureService>().AddSingleton<IArgumentCapture>(x => x.GetRequiredService<CaptureService>()).AddSingleton<HostedCatalogue>().AddSingleton<DraftCalls>().AddSingleton<AccountService>().AddSingleton<TeamService>().AddSingleton<ToolTests>().AddSingleton(new ModelAccount(o["anthropic-key-file"] is { } af ? File.ReadAllText(af).Trim() : null, o["anthropic-model"] ?? "claude-opus-5-6")).AddSingleton<GuardService>().AddSingleton<ICallGuard>(x => x.GetRequiredService<GuardService>()).AddSingleton<IInvocationSink>(x => x.GetRequiredService<GuardService>()); s.AddHostedService(x => x.GetRequiredService<GuardService>()); s.AddHostedService(x => x.GetRequiredService<CaptureService>()); s.AddHostedService(x => x.GetRequiredService<HostedCatalogue>());
+            s.AddSingleton(new LocalApis(guard, bootstrap is null || selfHosted ? null : Path.Combine(Path.GetFullPath(o["data"] ?? Path.Combine(AppContext.BaseDirectory, "data")), "local-apis.txt")));
             var management = surface is "management" or "all";
             if (management)
             {
@@ -57,14 +62,15 @@ public static class HostedMode
                 s.AddDataProtection().SetApplicationName("mcponce").PersistKeysToFileSystem(new(keys)); s.Configure<KeyManagementOptions>(k => k.XmlEncryptor = new RingCipher(root)); RingCipher.Root = root;
                 s.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(c =>
                 {
-                    c.Cookie.Name = "mcponce-session"; c.Cookie.HttpOnly = true; c.Cookie.SameSite = SameSiteMode.Strict; c.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest; c.ExpireTimeSpan = TimeSpan.FromHours(8); c.SlidingExpiration = false; c.LoginPath = "/signin"; c.ReturnUrlParameter = "next";
+                    c.Cookie.Name = "mcponce-session"; c.Cookie.HttpOnly = true; c.Cookie.SameSite = SameSiteMode.Strict; c.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest; c.ExpireTimeSpan = TimeSpan.FromHours(8); c.SlidingExpiration = false; c.LoginPath = "/signin"; c.Events.OnValidatePrincipal = People.CheckAsync; c.ReturnUrlParameter = "next";
                     c.Events.OnRedirectToLogin = x => { if (x.Request.Path.StartsWithSegments("/api", StringComparison.Ordinal)) x.Response.StatusCode = 401; else x.Response.Redirect(x.RedirectUri); return Task.CompletedTask; };
                 });
-                s.AddAuthorization(); s.AddAntiforgery(a => { a.HeaderName = "X-CSRF-Token"; a.Cookie.Name = "mcponce-csrf"; a.Cookie.SameSite = SameSiteMode.Strict; a.FormFieldName = "csrf"; }); s.AddRazorPages(p => p.Conventions.AuthorizeFolder("/").AllowAnonymousToPage("/SignIn")).AddMvcOptions(m => m.MaxModelBindingCollectionSize = 2500);
+                s.AddAuthorization(); s.AddAntiforgery(a => { a.HeaderName = "X-CSRF-Token"; a.Cookie.Name = "mcponce-csrf"; a.Cookie.SameSite = SameSiteMode.Strict; a.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest; a.FormFieldName = "csrf"; }); s.AddRazorPages(p => p.Conventions.AuthorizeFolder("/").AllowAnonymousToPage("/SignIn").AllowAnonymousToPage("/Join")).AddMvcOptions(m => m.MaxModelBindingCollectionSize = 2500);
                 s.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(f => { f.MultipartBodyLengthLimit = SpecLimits.MaxBytes + 64 * 1024; f.ValueCountLimit = 4096; }); s.ConfigureHttpJsonOptions(j => { j.SerializerOptions.MaxDepth = 256; j.SerializerOptions.UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow; j.SerializerOptions.DefaultIgnoreCondition = JsonText.Web.DefaultIgnoreCondition; });
             }
             var app = b.Build();
             var proxies = o.All("trusted-proxy").Select(p => IPAddress.TryParse(p, out var a) ? a : throw new UsageException("--trusted-proxy must be an IP address.")).ToHashSet(); if (proxies.Count > 0) app.Use((c, next) => Behind(proxies, c, next));
+            if (selfHosted) app.Use((c, next) => Site(site!, c, next));
             app.Use(Errors.HandleAsync);
             if (management) app.Use((c, next) => LargeForms(c, next));
             if (management) app.UseWhen(c => !c.Request.Path.StartsWithSegments("/mcp", StringComparison.Ordinal) && !c.Request.Path.StartsWithSegments("/.well-known", StringComparison.Ordinal), x => x.Use(SecurityHeaders));
@@ -72,7 +78,7 @@ public static class HostedMode
             if (management) { app.UseAuthentication(); app.UseAuthorization(); app.UseAntiforgery(); app.MapRazorPages(); ManagementApi.Map(app); RuntimeApi.Map(app); Assets.Map(app); }
             if (surface is "data" or "all") app.MapMcpRuntime();
             var catalogue = app.Services.GetRequiredService<HostedCatalogue>(); Common.MapHealth(app, () => catalogue.Ready);
-            var log = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("MCPOnce"); log.Started(Product.Version, $"hosted/{surface}", $"{bind}:{port}");
+            var log = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("MCPOnce"); log.Started(Product.Version, $"{(selfHosted ? "selfhosted" : "hosted")}/{surface}", $"{bind}:{port}");
             return await Common.RunAsync(app, log, null, ct);
         }
     }
@@ -104,6 +110,14 @@ public static class HostedMode
         return next(c);
     }
 
+    /// <summary>The protected connection ends at the proxy in front, so the address that people use is taken from the settings. Pages answer to no other name.</summary>
+    private static Task Site(Uri site, HttpContext c, RequestDelegate next)
+    {
+        c.Request.Scheme = site.Scheme; if (site.Scheme == "https") c.Response.Headers.StrictTransportSecurity = "max-age=31536000";
+        if (!c.Request.Path.StartsWithSegments("/health", StringComparison.Ordinal) && !c.Request.Path.StartsWithSegments("/mcp", StringComparison.Ordinal) && !string.Equals(c.Request.Host.Value, site.Authority, StringComparison.OrdinalIgnoreCase)) { c.Response.StatusCode = 421; return Task.CompletedTask; }
+        return next(c);
+    }
+
     /// <summary>A form that is too large cannot be read, not even its token. The page is shown again with the reason instead of an empty error.</summary>
     private static Task LargeForms(HttpContext c, RequestDelegate next)
     {
@@ -118,17 +132,47 @@ public static class HostedMode
     }
 }
 
-/// <summary>The Phase 1 operator: one secret from a file, used only from this computer.</summary>
+/// <summary>Signing in to the pages with an account.</summary>
+public static class People
+{
+    private const string Stamp = "mcponce-stamp";
+    public static ClaimsPrincipal Principal((string Email, string Stamp) a) => new(new ClaimsIdentity([new(ClaimTypes.NameIdentifier, a.Email), new(Stamp, a.Stamp)], CookieAuthenticationDefaults.AuthenticationScheme));
+    /// <summary>A cookie counts only while the account exists with the same password, and the operator's only where there is an operator.</summary>
+    public static async Task CheckAsync(CookieValidatePrincipalContext c)
+    {
+        var id = c.Principal?.FindFirstValue(ClaimTypes.NameIdentifier); var s = c.HttpContext.RequestServices;
+        if (id == Bootstrap.UserId ? s.GetRequiredService<Bootstrap>().Configured : id is not null && await s.GetRequiredService<AccountService>().CurrentAsync(id, c.Principal!.FindFirstValue(Stamp), c.HttpContext.RequestAborted)) return;
+        c.RejectPrincipal(); await c.HttpContext.SignOutAsync();
+    }
+}
+
+/// <summary>The one person of a server on their own computer: a secret from a file, used only from this computer.</summary>
 public sealed class Bootstrap(string? secret)
 {
-    public const string UserId = "operator"; private int _failures; private DateTimeOffset _since;
+    public const string UserId = OrganizationService.LocalOperator; private int _failures; private DateTimeOffset _since;
     public bool Configured => secret is { Length: >= 16 };
+    private static bool Here(HttpContext c) => c.Connection.RemoteIpAddress is { } ip && IPAddress.IsLoopback(ip) && !c.Request.Headers.ContainsKey("X-Forwarded-For");
+    private static ClaimsPrincipal Operator => new(new ClaimsIdentity([new(ClaimTypes.NameIdentifier, UserId)], CookieAuthenticationDefaults.AuthenticationScheme));
+
+    private readonly Dictionary<string, long> _used = new(StringComparer.Ordinal); public const int CodeSeconds = 120;
+    private static string Mac(string secret, string text) => Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes("mcponce-open|" + text)));
+    /// <summary>A code for the link that the program opens in the browser, so that nobody copies the password. Works once, for two minutes, on this computer. Only who can read the secret can make one.</summary>
+    public static string Code(string secret) { var t = $"{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}-{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16))}"; return $"{t}-{Mac(secret, t)}"; }
+    public ClaimsPrincipal? SignInWithCode(HttpContext c, string? code)
+    {
+        if (!Configured || !Here(c) || code?.Split('-') is not [var at, var once, var mac] || !long.TryParse(at, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var made)) return null;
+        if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(Mac(secret!, $"{at}-{once}")), Encoding.UTF8.GetBytes(mac))) return null;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds(); if (Math.Abs(now - made) > CodeSeconds) return null;
+        lock (_used) { foreach (var k in _used.Where(x => now - x.Value > 2 * CodeSeconds).Select(x => x.Key).ToList()) _used.Remove(k); if (!_used.TryAdd(once, made)) return null; }
+        return Operator;
+    }
+
     public ClaimsPrincipal? SignIn(HttpContext c, string? presented)
     {
-        if (!Configured || presented is null || c.Connection.RemoteIpAddress is not { } ip || !IPAddress.IsLoopback(ip) || c.Request.Headers.ContainsKey("X-Forwarded-For")) return null;
+        if (!Configured || presented is null || !Here(c)) return null;
         lock (this) { var now = DateTimeOffset.UtcNow; if (now - _since > TimeSpan.FromMinutes(10)) { _since = now; _failures = 0; } if (_failures >= 10) throw new CodedException("RATE_LIMITED", "Too many failed attempts.", "Wait ten minutes."); }
         if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(presented)), SHA256.HashData(Encoding.UTF8.GetBytes(secret!)))) { lock (this) _failures++; return null; }
-        return new(new ClaimsIdentity([new(ClaimTypes.NameIdentifier, UserId)], CookieAuthenticationDefaults.AuthenticationScheme));
+        return Operator;
     }
 }
 

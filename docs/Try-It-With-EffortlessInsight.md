@@ -28,58 +28,35 @@ dotnet run --launch-profile Local
 
 Check: http://localhost:59111/swagger opens in the browser.
 
-## Step 2. Get a token from your API
+## Step 2. Have a login ready
 
-1. In Swagger, open `POST /api/v1/auth/login` and choose **Try it out**.
-2. Enter this with your own login, then **Execute**:
-   ```
-   { "email": "you@example.com", "password": "your password" }
-   ```
-3. Copy the value of `accessToken` from the answer.
-
-The token works for about **15 minutes**. That is a setting of your API. If your account uses two-step sign-in, finish it with `POST /api/v1/auth/2fa/login`.
+You need the e-mail address and password of an account in your API, best one made for this. MCPOnce signs in with it and renews the token by itself, so you no longer copy a token every 15 minutes. An account with two-step sign-in does not work for this.
 
 ## Step 3. Start MCPOnce
 
-In a second window:
+Double-click `C:\Work\MCPOnce\start.cmd`. The browser opens, signed in. Keep the window open.
 
-```
-C:\Work\MCPOnce\start.cmd -LocalApi 59111
-```
+## Step 4. Paste the link
 
-`59111` is the port of your API. Without it, MCPOnce refuses to call an API on this computer. The browser opens. Sign in with the password shown in the window, and keep the window open.
+Paste `http://localhost:59111/swagger`, tick the permission box and choose **Next**. MCPOnce finds the rest.
 
-## Step 4. Read the API
+If it asks whether the address of the API is right, it should be `http://127.0.0.1:59111`. Choose **Next** again.
 
-| Field | Enter |
-|---|---|
-| Name | `EffortlessInsight` |
-| Link to the description | `http://127.0.0.1:59111/swagger/v1/swagger.json` |
-| API address | `http://127.0.0.1:59111` |
+## Step 5. Choose what the AI may do
 
-Write `127.0.0.1`, not `localhost`. Tick the permission box and choose **Read the API**. You should see about 469 tools.
-
-## Step 5. Choose three tools
-
-Type in **Find a tool**, and tick these. All three only read:
+Your API can do about 469 things. Write `list notices` and choose **Find and tick**. Then keep only a few ticks. For the first try, these three only read:
 
 - `notices_get_all_get`: the list of notices
 - `notices_get_by_id_get`: one notice
 - `notices_get_statistics_get`: numbers about notices
 
-Do not tick everything. An AI chooses badly between hundreds of tools.
+Under **Does the API need a login?** choose **Yes, an e-mail or user name and a password**, and enter them. The sign-in address should be `http://127.0.0.1:59111/api/v1/auth/login`. MCPOnce signs in once to check it, and saves nothing if that fails.
 
-Under **Key for the API**, keep `Header` and `Authorization`. In **Key**, enter the word `Bearer`, a space, and your token:
-
-```
-Bearer eyJhbGciOi...
-```
-
-Choose **Make the MCP server ready**.
+Choose **Next**.
 
 ## Step 6. Connect Claude Code
 
-Copy the `claude mcp add ...` command from the page and run it in a terminal, in the folder where you will use Claude. Then:
+Open **Claude Code** on the page, copy the line and run it in a terminal, in the folder where you will use Claude. Then:
 
 ```
 claude mcp list
@@ -103,14 +80,13 @@ Claude shows which tool it wants to use and asks you first. In MCPOnce, the page
 
 | What you see | What to do |
 |---|---|
-| The API refuses the credential, after about 15 minutes | The token has expired. Get a new one (step 2), open the API from http://127.0.0.1:7400/start, enter it in **Key** and save. Your ticks stay. Claude's connection stays too, so ignore the new access key |
-| The address is refused when reading the API | Start MCPOnce with `-LocalApi 59111` and write `127.0.0.1` |
-| The description cannot be reached | Your API is not running. Open the Swagger page first |
+| "MCPOnce could not sign in to the API" | The password was changed, or the account uses two-step sign-in. Open the API from http://127.0.0.1:7400, choose **Change what it may do**, enter the login again and save. Your ticks and Claude's connection stay |
+| No description found | Your API is not running. Open the Swagger page first |
 | Claude does not show the tools | Run `claude mcp list` in the same folder, and check that the MCPOnce window is open |
 | "Docker could not do" | Start Docker Desktop |
 
 ## Your next API
 
-Use the same steps with another name, port and link. For two APIs at once: `start.cmd -LocalApi 59111,5000`.
+Choose **Your APIs** at the top and paste the next link.
 
 To stop, close both windows. To remove it from Claude: `claude mcp remove effortless-insight`.

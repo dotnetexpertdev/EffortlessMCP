@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace MCPOnce.Features.RuntimeFleet.Contracts;
 
-public sealed record AccessKeyInfo(string Id, string Name, IReadOnlyList<string> Scopes, string CreatedBy, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, DateTimeOffset? RevokedAt) { public string Prefix => $"{AccessKeys.Prefix}{Id}"; }
+public sealed record AccessKeyInfo(string Id, string Name, IReadOnlyList<string> Scopes, string CreatedBy, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, DateTimeOffset? RevokedAt, string? Person = null) { public string Prefix => $"{AccessKeys.Prefix}{Id}"; }
 public sealed record CodeInfo(string Id, string Hint, string? Label, string State, string CreatedBy, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt);
 public sealed record RuntimeInfo(string Id, string? Label, string Version, string Platform, string State, DateTimeOffset? LastContactAt, int Revision, int Acknowledged, string? LastResult, HeartbeatRequest? Report) { public bool Connected(DateTimeOffset now) => LastContactAt is { } t && now - t < TimeSpan.FromMinutes(3); }
 public sealed record RuntimeCaller(string OrganizationId, string RuntimeId, IReadOnlyList<string> Environments);
@@ -24,13 +24,13 @@ public sealed class FleetService(Tenancy tenancy, ConfigSigner signer, Catalogue
     private static CodedException Invalid() => new("ENROLL_INVALID", "The enrolment code cannot be used.", "Create a new code and try again.");
 
     // ---- access keys ----
-    public async Task<(string Key, AccessKeyInfo Info)> CreateKeyAsync(Actor a, string environmentId, string name, IReadOnlyList<string> scopes, int days, CancellationToken ct)
+    public async Task<(string Key, AccessKeyInfo Info)> CreateKeyAsync(Actor a, string environmentId, string name, IReadOnlyList<string> scopes, int days, CancellationToken ct, bool personal = false)
     {
         name = UntrustedText.Clean(name ?? "", 100).Text; if (name.Length == 0 || scopes.Count == 0 || days is < 1 or > 365) throw new CodedException("INPUT_INVALID", "Enter a name, choose at least one scope, and a life of 1 to 365 days.");
         var r = await tenancy.RunAsync(a.OrganizationId, async db =>
         {
-            var env = await OrganizationService.FindAsync(db, a.OrganizationId, environmentId, ct); Permissions.Demand(a, Act.ManageRuntimes, env.Type); var (key, id) = AccessKeys.Create(); var now = time.GetUtcNow();
-            var row = new AccessKeyRow { OrganizationId = a.OrganizationId, Id = id, EnvironmentId = environmentId, Name = name, Scopes = [.. scopes.Distinct().Order(StringComparer.Ordinal)], CreatedBy = a.Id, CreatedAt = now, ExpiresAt = now.AddDays(days), Hash = Convert.ToHexStringLower(AccessKeys.Hash(await OrganizationService.VerifierKeyAsync(db, a.OrganizationId, environmentId, ct), key)) };
+            var env = await OrganizationService.FindAsync(db, a.OrganizationId, environmentId, ct); Permissions.Demand(a, personal ? Act.View : Act.ManageRuntimes, env.Type); if (personal && scopes.Except(OwnScopes(a, env)).Any()) throw new CodedException("PERMISSION_DENIED", "Your role does not allow this for a key of your own."); var (key, id) = AccessKeys.Create(); var now = time.GetUtcNow();
+            var row = new AccessKeyRow { OrganizationId = a.OrganizationId, Id = id, EnvironmentId = environmentId, Name = name, UserId = personal ? a.Id : null, Scopes = [.. scopes.Distinct().Order(StringComparer.Ordinal)], CreatedBy = a.Id, CreatedAt = now, ExpiresAt = now.AddDays(days), Hash = Convert.ToHexStringLower(AccessKeys.Hash(await OrganizationService.VerifierKeyAsync(db, a.OrganizationId, environmentId, ct), key)) };
             db.Add(row); log.Audited("access-key.create", id, a.Id, a.OrganizationId); return (key, Info(row));
         }, ct); Changed?.Invoke(a.OrganizationId, environmentId); return r;
     }
@@ -38,12 +38,18 @@ public sealed class FleetService(Tenancy tenancy, ConfigSigner signer, Catalogue
     {
         await tenancy.RunAsync(a.OrganizationId, async db =>
         {
-            var env = await OrganizationService.FindAsync(db, a.OrganizationId, environmentId, ct); Permissions.Demand(a, Act.ManageRuntimes, env.Type);
-            var k = await db.Set<AccessKeyRow>().SingleOrDefaultAsync(x => x.OrganizationId == a.OrganizationId && x.EnvironmentId == environmentId && x.Id == keyId, ct) ?? throw Tenancy.NotFound(); k.RevokedAt ??= time.GetUtcNow(); log.Audited("access-key.revoke", keyId, a.Id, a.OrganizationId);
+            var env = await OrganizationService.FindAsync(db, a.OrganizationId, environmentId, ct); var k = await db.Set<AccessKeyRow>().SingleOrDefaultAsync(x => x.OrganizationId == a.OrganizationId && x.EnvironmentId == environmentId && x.Id == keyId, ct) ?? throw Tenancy.NotFound(); if (k.UserId != a.Id) Permissions.Demand(a, Act.ManageRuntimes, env.Type); k.RevokedAt ??= time.GetUtcNow(); log.Audited("access-key.revoke", keyId, a.Id, a.OrganizationId);
         }, ct); Changed?.Invoke(a.OrganizationId, environmentId);
     }
-    private static AccessKeyInfo Info(AccessKeyRow k) => new(k.Id, k.Name, k.Scopes, k.CreatedBy, k.CreatedAt, k.ExpiresAt, k.RevokedAt);
+    private static AccessKeyInfo Info(AccessKeyRow k) => new(k.Id, k.Name, k.Scopes, k.CreatedBy, k.CreatedAt, k.ExpiresAt, k.RevokedAt, k.UserId);
     public Task<IReadOnlyList<AccessKeyInfo>> KeysAsync(string org, string env, CancellationToken ct) => tenancy.RunAsync(org, async db => (IReadOnlyList<AccessKeyInfo>)[.. (await db.Set<AccessKeyRow>().AsNoTracking().Where(k => k.OrganizationId == org && k.EnvironmentId == env).OrderByDescending(k => k.CreatedAt).ToListAsync(ct)).Select(Info)], ct);
+
+    /// <summary>What a member may put in a key of their own. Special scopes are given only by an administrator.</summary>
+    public static IReadOnlyList<string> OwnScopes(Actor a, EnvironmentInfo env) => Permissions.ReadsOnly(a.Role) ? [$"{env.ProjectSlug}.read"] : [$"{env.ProjectSlug}.read", $"{env.ProjectSlug}.write"];
+    public static Task<Dictionary<string, string>> PeopleAsync(PlatformDb db, string org, string env, CancellationToken ct) => db.Set<AccessKeyRow>().Where(k => k.OrganizationId == org && k.EnvironmentId == env && k.UserId != null && k.RevokedAt == null).ToDictionaryAsync(k => k.Id, k => k.UserId!, ct);
+    /// <summary>For a person who leaves or gets another role.</summary>
+    internal async Task<List<string>> RevokePersonAsync(PlatformDb db, string org, string person, string actor, CancellationToken ct) { var now = time.GetUtcNow(); var rows = await db.Set<AccessKeyRow>().Where(k => k.OrganizationId == org && k.UserId == person && k.RevokedAt == null).ToListAsync(ct); foreach (var r in rows) { r.RevokedAt = now; log.Audited("access-key.revoke", r.Id, actor, org); } return [.. rows.Select(r => r.EnvironmentId).Distinct()]; }
+    internal void Announce(string org, IEnumerable<string> envs) { foreach (var e in envs) Changed?.Invoke(org, e); }
 
     // ---- what is refused, wherever a call arrives ----
     public async Task<EnvironmentAccess> AccessAsync(PlatformDb db, string org, string envId, int lowestSafe, CancellationToken ct)

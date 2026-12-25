@@ -219,6 +219,13 @@ public static partial class Importer
 
     private static JsonElement? Resolve(JsonElement root, JsonElement s) => s.TryGetProperty("$ref", out var r) && root.TryGetProperty("$defs", out var d) && d.TryGetProperty(r.GetString()!["#/$defs/".Length..], out var t) ? t : null;
 
+    /// <summary>The fields of an object, also when the schema only points to it.</summary>
+    public static IReadOnlyList<JsonProperty> Fields(JsonElement schema)
+    {
+        var s = schema; for (var i = 0; i < 16 && s.ValueKind == JsonValueKind.Object; i++) { if (Resolve(schema, s) is { } next) s = next; else break; }
+        return s.ValueKind == JsonValueKind.Object && s.TryGetProperty("properties", out var p) && p.ValueKind == JsonValueKind.Object ? [.. p.EnumerateObject()] : [];
+    }
+
     /// <summary>Names of every property the schema mentions, at any depth.</summary>
     public static IEnumerable<string> PropertyNames(JsonElement s)
     {

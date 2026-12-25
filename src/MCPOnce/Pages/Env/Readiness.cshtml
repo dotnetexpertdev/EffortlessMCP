@@ -1,0 +1,25 @@
+@page "/o/{org}/{project}/{env}/readiness"
+@model MCPOnce.Pages.Env.ReadinessModel
+@{ ViewData["Title"] = "AI readiness"; ViewData["At"] = "readiness"; var r = Model.Report; }
+@if (r.Tools.Count == 0) { <p>Add an API first.</p> }
+else
+{
+<section class="card"><ul class="figures"><li><strong>@r.Grade</strong> grade</li><li><strong>@r.Points</strong> of 100 points</li><li><strong>@r.Tools.Count(t => t.Points < 70)</strong> of @r.Tools.Count tools need work</li></ul>
+    <p class="hint">How well an AI can understand these tools, by fixed rules. It says nothing about the quality of the API itself.</p>
+    @if (r.General.Count > 0) { <ul>@foreach (var (p, f) in r.General) { <li>@p <strong>@f</strong></li> }</ul> }</section>
+<section class="card" id="questions"><h2>Test with questions</h2><p>Write what your users will ask, and which tool should answer it.</p>
+    @if (Model.Questions.Count > 0) { <div class="scroll" tabindex="0" role="region" aria-label="Questions"><table><thead><tr><th scope="col">Question</th><th scope="col">Right tool</th><th scope="col">Built-in search</th>@if (Model.Answers is not null) { <th scope="col">Claude</th> }<th scope="col"><span class="sr">Action</span></th></tr></thead><tbody>
+    @foreach (var q in Model.Questions) { var a = Model.Answers?.FirstOrDefault(x => x.QuestionId == q.Id); <tr><td>@q.Text</td><td><code>@q.Expected</code></td><td>@if (!q.Exists) { <span class="tag bad">This tool is not allowed</span> } else if (q.Place == 1) { <span class="tag good">First</span> } else if (q.Place > 0) { <span class="tag warn">Number @q.Place</span> @($"after {string.Join(", ", q.Found.Take(q.Place - 1))}") } else { <span class="tag bad">Not found</span> }</td>
+        @if (Model.Answers is not null) { <td>@if (a is null) { <text>not asked</text> } else if (a.Problem is not null) { <span class="tag bad">@a.Problem</span> } else { <span class="tag @(a.Picked == q.Expected ? "good" : "bad")">@(a.Picked == q.Expected ? "Right" : "Wrong")</span> <code>@a.Picked</code> }</td> }
+        <td>@if (Model.May(Act.EditDraft)) { <form method="post" asp-page-handler="Delete">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@q.Id"><button class="second">Delete</button></form> }</td></tr> }
+    </tbody></table></div><p class="hint">The built-in search compares words. It is free and runs here, but it does not think like an AI.</p> }
+    @if (Model.May(Act.EditDraft))
+    {
+        <form method="post" asp-page-handler="Add" class="narrow">@Html.AntiForgeryToken()<label for="text">Question</label><input id="text" name="text" maxlength="300" value="@Model.Text" placeholder="Which notices are due this week?"><label for="expected">Right tool</label><select id="expected" name="expected">@foreach (var t in r.Tools.Select(t => t.Tool.Name).Order(StringComparer.Ordinal)) { <option selected="@(t == Model.Expected)">@t</option> }</select><button>Add</button></form>
+        @if (Model.CanAsk && Model.Questions.Count > 0) { <h3>Ask Claude</h3><p class="hint">This costs money on the Anthropic account of this server. It sends the first @(MCPOnce.Features.ToolRegistry.Contracts.ToolTests.PerRun) questions and the names, descriptions and inputs of the tools to Anthropic (model @Model.ModelName). No tool is run.</p><form method="post" asp-page-handler="Ask">@Html.AntiForgeryToken()<button class="second">Ask Claude now</button></form> }
+    }
+</section>
+<section class="card"><h2>Tools, the weakest first</h2><div class="scroll" tabindex="0" role="region" aria-label="Tools"><table><thead><tr><th scope="col">Tool</th><th scope="col">Points</th><th scope="col">What to improve</th></tr></thead><tbody>
+@foreach (var t in r.Tools.Take(100)) { <tr><td><a href="@Model.Base/tools/@t.Tool.Id">@t.Tool.Name</a></td><td><span class="tag @(t.Points >= 80 ? "good" : t.Points >= 60 ? "warn" : "bad")">@t.Points</span></td><td>@if (t.Findings.Count == 0) { <text>Nothing</text> } else { foreach (var (_, p, f) in t.Findings) { <p>@p <span class="quiet">@f</span></p> } }</td></tr> }
+</tbody></table></div>@if (r.Tools.Count > 100) { <p class="hint">The other @(r.Tools.Count - 100) tools are better than these.</p> }</section>
+}

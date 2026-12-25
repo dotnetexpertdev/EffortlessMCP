@@ -112,6 +112,8 @@ public sealed class CatalogueHost
     private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly Lock _prepare = new();
     public event Action<string>? Changed;
+    /// <summary>When an AI application last came with a valid key, since this process started. Only to show "connected".</summary>
+    public ConcurrentDictionary<string, DateTimeOffset> Seen { get; } = new(StringComparer.Ordinal);
     /// <summary>True until every environment was read once. An address that is not known yet may then still exist.</summary>
     public bool Starting { get => _starting; set => _starting = value; }
     private volatile bool _starting;

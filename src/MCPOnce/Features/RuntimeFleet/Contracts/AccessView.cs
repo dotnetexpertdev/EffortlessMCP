@@ -20,7 +20,8 @@ public sealed class AccessView : IAccessView
     public bool Trustworthy { get; }
     public bool AnonymousRefused { get; }
     public bool IsToolDenied(string toolId, int activeRelease) => _tools.Contains(toolId) || (_narrowed.TryGetValue(toolId, out var at) && activeRelease < at);
-    public bool IsSubjectRevoked(string principalId) => _subjects.Contains(principalId);
+    /// <summary>An access key that is no longer listed was revoked, also for a call that began before that.</summary>
+    public bool IsSubjectRevoked(string principalId) => _subjects.Contains(principalId) || (principalId.StartsWith("key:", StringComparison.Ordinal) && !_keys.ContainsKey(principalId[4..]));
     public bool IsIssuerRefused(string issuer) => _issuers.Contains(issuer);
 
     /// <summary>Null for any key that is unknown, altered, expired or from elsewhere. The reason is never given.</summary>

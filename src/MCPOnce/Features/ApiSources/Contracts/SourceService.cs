@@ -23,6 +23,9 @@ public sealed class SourceService(Tenancy tenancy, SpecFetcher fetcher, TimeProv
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> Turn = new(StringComparer.Ordinal); // one import at a time for each organisation
     private sealed record StoredFile(string Uri, string Hash, byte[] Bytes);
 
+    /// <summary>The description behind a link that may be a page about the API, and the name that the API gives itself.</summary>
+    public async Task<(string Address, string? Title)> FindAsync(Actor a, string address, CancellationToken ct) { Demand(a, true); var uri = SpecFetcher.Address(address); Permissions.DemandPort(a, uri); var (found, title) = await fetcher.FindAsync(uri, ct); return (found.AbsoluteUri, title is null ? null : UntrustedText.Clean(title, 100).Text); }
+
     public async Task<ImportOutcome> ImportAddressAsync(Actor a, string projectId, string address, bool permission, CancellationToken ct)
     {
         Demand(a, permission); var uri = SpecFetcher.Address(address); Permissions.DemandPort(a, uri); await ProjectAsync(a.OrganizationId, projectId, ct);

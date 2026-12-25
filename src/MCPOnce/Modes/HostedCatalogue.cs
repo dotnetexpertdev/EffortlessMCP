@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using MCPOnce.Features.Credentials.Contracts;
+using MCPOnce.Features.Guard.Contracts;
 using MCPOnce.Features.McpRuntime.Contracts;
 using MCPOnce.Features.Observability.Contracts;
 using MCPOnce.Features.Organizations.Contracts;
@@ -15,22 +16,23 @@ public sealed class HostedCatalogue : BackgroundService
 {
     private sealed record Loaded(string Key, string? ReleaseId, string AccessHash, DateTimeOffset Seen, EnvironmentAccess Access);
     private static readonly TimeSpan Poll = TimeSpan.FromSeconds(3), MaxAge = TimeSpan.FromMinutes(15);
-    private readonly Tenancy _tenancy; private readonly CatalogueService _catalogue; private readonly FleetService _fleet; private readonly CatalogueHost _host; private readonly TimeProvider _time; private readonly CaptureService _capture; private readonly ILogger<HostedCatalogue> _log;
+    private readonly Tenancy _tenancy; private readonly CatalogueService _catalogue; private readonly FleetService _fleet; private readonly CatalogueHost _host; private readonly TimeProvider _time; private readonly CaptureService _capture; private readonly GuardService _guard; private readonly ILogger<HostedCatalogue> _log;
     private readonly ConcurrentDictionary<(string Org, string Env), Loaded> _loaded = new(); private readonly ConcurrentDictionary<string, (string Org, string Env)> _ids = new(StringComparer.Ordinal); private readonly SemaphoreSlim _wake = new(0);
     public bool Ready { get; private set; }
     /// <summary>Complete passes in which an environment could not be loaded. After ten, about half a minute, the others no longer wait for it.</summary>
     private int _passes;
 
-    public HostedCatalogue(Tenancy tenancy, CatalogueService catalogue, FleetService fleet, CatalogueHost host, Vault vault, CaptureService capture, TimeProvider time, ILogger<HostedCatalogue> log)
+    public HostedCatalogue(Tenancy tenancy, CatalogueService catalogue, FleetService fleet, CatalogueHost host, Vault vault, CaptureService capture, GuardService guard, TimeProvider time, ILogger<HostedCatalogue> log)
     {
-        _tenancy = tenancy; _catalogue = catalogue; _fleet = fleet; _host = host; _capture = capture; _time = time; _log = log; host.Starting = true;
+        _tenancy = tenancy; _catalogue = catalogue; _fleet = fleet; _host = host; _capture = capture; _guard = guard; _time = time; _log = log; host.Starting = true;
         catalogue.Changed += (_, _) => _wake.Release(); fleet.Changed += (_, _) => _wake.Release();
         catalogue.SecretOrigins = async (org, env, ct) => (await vault.StatusAsync(org, env, ct)).ToDictionary(x => x.Key, x => x.Value.Origin);
         vault.OrganizationIdOf = slug => _ids.FirstOrDefault(x => x.Key.StartsWith(slug + "/", StringComparison.Ordinal)).Value.Org;
         vault.EnvironmentIdOf = (o, p, e) => _ids.TryGetValue(Snapshot.KeyOf(o, p, e), out var x) ? x.Env : null;
     }
     /// <summary>Lets a test call find the environment before its first release.</summary>
-    public void Know(EnvironmentInfo e) => _ids[Snapshot.KeyOf(e.OrganizationSlug, e.ProjectSlug, e.Slug)] = (e.OrganizationId, e.Id);
+    /// <param name="rules">The caller has just saved the rules, so they are the newest.</param>
+    public void Know(EnvironmentInfo e, bool rules = false) { var key = Snapshot.KeyOf(e.OrganizationSlug, e.ProjectSlug, e.Slug); _ids[key] = (e.OrganizationId, e.Id); if (rules) _guard.Keep(key, e); else _guard.Meet(key, e); }
     public void Wake() => _wake.Release();
 
     private sealed record Row(string OrganizationId, string EnvironmentId);
@@ -56,7 +58,7 @@ public sealed class HostedCatalogue : BackgroundService
     public static bool Lost(Exception? e) { for (; e is not null; e = e.InnerException) { if (e is Npgsql.PostgresException p) return p.IsTransient; if (e is Npgsql.NpgsqlException or System.Net.Sockets.SocketException or TimeoutException or IOException) return true; } return false; }
     private Task LoadAsync(string org, string env, CancellationToken ct) => _tenancy.RunAsync(org, async db =>
     {
-        var info = await OrganizationService.FindAsync(db, org, env, ct); var key = Snapshot.KeyOf(info.OrganizationSlug, info.ProjectSlug, info.Slug); _ids[key] = (org, env); _loaded.TryGetValue((org, env), out var had); await _capture.TendAsync(db, info, key, ct);
+        var info = await OrganizationService.FindAsync(db, org, env, ct); var key = Snapshot.KeyOf(info.OrganizationSlug, info.ProjectSlug, info.Slug); _ids[key] = (org, env); _loaded.TryGetValue((org, env), out var had); await _capture.TendAsync(db, info, key, ct); _guard.Keep(key, info, await FleetService.PeopleAsync(db, org, env, ct));
         if (info.Delivery != "hosted") { _host.Remove(key); _loaded.TryRemove((org, env), out _); return; }
         var id = await CatalogueService.ActiveIdAsync(db, org, env, ct); var access = await _fleet.AccessAsync(db, org, env, 0, ct); var hash = MCPOnce.Shared.JsonText.CanonicalHash(access);
         if (had?.ReleaseId != id && await _catalogue.ActiveAsync(db, org, env, ct) is { } a) { _host.SetAccess(key, new AccessView(access)); /* first, so that a stop or a revoked key counts even if the release cannot be used */ _host.Activate(a.Content, new AccessView(access), key); _log.ReleaseActive(a.Info.Number, env, a.Info.Tools); }

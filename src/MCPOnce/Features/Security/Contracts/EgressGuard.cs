@@ -23,7 +23,7 @@ public sealed class EgressGuard
     private static readonly IPNetwork[] Metadata = [.. new[] { "169.254.0.0/16", "100.100.100.200/32", "168.63.129.16/32", "fd00:ec2::254/128", "fd20:ce::254/128", "fe80::/10" }.Select(IPNetwork.Parse)];
 
     private sealed record State(List<IPNetwork> Networks, HashSet<string> Hosts, HashSet<string> Plain);
-    private readonly bool _hosted; private readonly HashSet<string> _fixtures = new(StringComparer.Ordinal);
+    private readonly bool _hosted; private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _fixtures = new(StringComparer.Ordinal);
     private volatile State _state = null!;
     /// <summary>Test hook in place of DNS.</summary>
     internal Func<string, CancellationToken, Task<IPAddress[]>> Resolve { get; set; } = static (h, ct) => Dns.GetHostAddressesAsync(h, ct);
@@ -31,9 +31,12 @@ public sealed class EgressGuard
     public EgressGuard(EgressRules rules)
     {
         _hosted = rules.Hosted;
-        foreach (var f in rules.Fixtures ?? []) _fixtures.Add(f.StartsWith("127.0.0.1:", StringComparison.Ordinal) && ushort.TryParse(f["127.0.0.1:".Length..], out _) ? f : throw Refuse($"'{f}' is not a test server on this computer."));
+        foreach (var f in rules.Fixtures ?? []) _fixtures[f.StartsWith("127.0.0.1:", StringComparison.Ordinal) && ushort.TryParse(f["127.0.0.1:".Length..], out _) ? f : throw Refuse($"'{f}' is not a test server on this computer.")] = true;
         Update(rules.Allowed, rules.PlainHttp);
     }
+
+    /// <summary>For a MCPOnce with one user on their own computer: one more program here that it may call, or no longer. Only the literal address 127.0.0.1.</summary>
+    public void Local(ushort port, bool allowed) { if (allowed) _fixtures[$"127.0.0.1:{port}"] = true; else _fixtures.TryRemove($"127.0.0.1:{port}", out _); }
 
     /// <summary>Replaces the local permissions in one step, for example after an administrator accepted a new address.</summary>
     public void Update(IReadOnlyList<string> allowed, IReadOnlyList<string> plainHttp)
@@ -71,7 +74,7 @@ public sealed class EgressGuard
     {
         var a = Normalise(raw);
         if (IsMetadata(a)) return false;
-        if (_fixtures.Contains($"{host}:{port}")) return IPAddress.IsLoopback(a);
+        if (_fixtures.ContainsKey($"{host}:{port}")) return IPAddress.IsLoopback(a);
         return !In(Blocked, a) || In(_state.Networks, a) || _state.Hosts.Contains($"{host.Trim('[', ']')}:{port}");
     }
 
@@ -81,7 +84,7 @@ public sealed class EgressGuard
     {
         if (!uri.IsAbsoluteUri || uri.Scheme is not ("https" or "http")) throw Refuse("Only https addresses can be used.");
         if (uri.UserInfo.Length > 0) throw Refuse("An address cannot contain a user name or password.");
-        if (_fixtures.Contains($"{uri.Host}:{uri.Port}")) return;
+        if (_fixtures.ContainsKey($"{uri.Host}:{uri.Port}")) return;
         if (uri.Scheme == "http" && (_hosted || !IsPlainAllowed(uri))) throw Refuse("The address uses http, which is not protected.", _hosted ? "Use an https address." : "Use https, or let an administrator approve this exact http address on the runtime.");
         if (_hosted && uri.Port != 443 && uri.Port != approvedPort) throw Refuse("Only port 443 is allowed.", "Ask an owner or admin to approve the port for this destination.");
         var host = uri.OriginalString; var s = host.IndexOf("://", StringComparison.Ordinal); host = s < 0 ? uri.Host : host[(s + 3)..].Split('/', '?', '#')[0];

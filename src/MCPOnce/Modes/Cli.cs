@@ -13,6 +13,9 @@ public static class Cli
     private const string Help = """
         MCPOnce makes an HTTP API available to AI hosts through MCP.
 
+          mcponce start [--local-api <port>] [--port <n>] [--no-browser]
+          mcponce start --public-url <https address> [--owner <e-mail>]
+          mcponce account invite <e-mail>
           mcponce serve --mode private|hosted|selfhosted
           mcponce enroll --management <address> [--label <text>]
           mcponce status [--json]
@@ -38,10 +41,10 @@ public static class Cli
         {
             var o = new Options(args); if (o.Has("help") || o.Words.Count == 0) { Console.WriteLine(Help); return o.Words.Count == 0 && !o.Has("help") ? Exit.Usage : Exit.Ok; }
             var environment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") ?? "Production";
-            using var stop = new CancellationTokenSource(); if (o.Words[0] != "serve") Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); }; var ct = stop.Token;
+            using var stop = new CancellationTokenSource(); if (o.Words[0] is not ("serve" or "start")) Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); }; var ct = stop.Token;
             return o.Words[0] switch
             {
-                "serve" => await ServeAsync(o, environment), "keys" when o.Words is [_, "init", var folder] => LocalKeys.Init(folder), "version" => Version(json), "enroll" => await EnrolAsync(o, environment, json, ct), "status" => await StatusAsync(o, json, ct),
+                "start" => await StartMode.RunAsync(o), "account" when o.Words is [_, "invite", var email] => await StartMode.InviteAsync(o, email), "serve" => await ServeAsync(o, environment), "keys" when o.Words is [_, "init", var folder] => LocalKeys.Init(folder), "version" => Version(json), "enroll" => await EnrolAsync(o, environment, json, ct), "status" => await StatusAsync(o, json, ct),
                 "credential" => await CredentialAsync(o, json, ct), "project" => await ProjectAsync(o, json, ct), "config" => await ConfigAsync(o, json, ct), "migrate" => await MigrateAsync(o, ct), "install" => await Installer.RunAsync(o, json, ct), "doctor" => await Doctor.RunAsync(o, json, ct),
                 _ => throw new UsageException($"Unknown command '{o.Words[0]}'. Run: mcponce --help"),
             };
@@ -61,7 +64,7 @@ public static class Cli
 
     private static Task<int> ServeAsync(Options o, string environment) => o["mode"] switch
     {
-        "private" => PrivateMode.RunAsync(o, environment), "hosted" => HostedMode.RunAsync(o, environment), "selfhosted" => throw new CodedException("PREFLIGHT_FAILED", "Self-hosted mode is not available in this version."),
+        "private" => PrivateMode.RunAsync(o, environment), "hosted" => HostedMode.RunAsync(o, environment), "selfhosted" => HostedMode.RunAsync(o, environment, selfHosted: true),
         null => throw new UsageException("--mode is needed: hosted, private or selfhosted."), var m => throw new UsageException($"Unknown mode '{m}'. Use hosted, private or selfhosted."),
     };
 

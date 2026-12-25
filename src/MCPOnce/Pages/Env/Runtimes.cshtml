@@ -1,7 +1,7 @@
 @page "/o/{org}/{project}/{env}/runtimes"
 @model MCPOnce.Pages.Env.RuntimesModel
-@{ ViewData["Title"] = "Runtimes"; ViewData["At"] = "runtimes"; var now = DateTimeOffset.UtcNow; }
-@if (Model.Env.Delivery == "hosted") { <p>This environment runs on the MCPOnce service. If your API is inside your own network, run it on your own computer or server instead. You can choose that under <a href="@Model.Base/settings">Settings</a>.</p> }
+@{ ViewData["Title"] = "Run it on your own server"; ViewData["At"] = "runtimes"; var now = DateTimeOffset.UtcNow; }
+@if (Model.Env.Delivery == "hosted") { <p>The calls to your API are made by this MCPOnce. If another computer must make them, for example inside a company network, you can choose that under <a href="@Model.Base/settings">Settings</a>.</p> }
 else
 {
 @if (Model.NewCode is { } c)

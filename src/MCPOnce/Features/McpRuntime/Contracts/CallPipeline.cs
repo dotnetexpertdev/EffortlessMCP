@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using MCPOnce.Features.Credentials.Contracts;
+using MCPOnce.Features.Guard.Contracts;
 using MCPOnce.Features.HttpExecution.Contracts;
 using MCPOnce.Features.Observability.Contracts;
 using MCPOnce.Features.Security.Contracts;
@@ -25,6 +26,10 @@ public sealed class CallScope
     /// <summary>The request asks for a stream of news. Its last message has to name that request.</summary>
     public bool Listening { get; set; }
     public DateTimeOffset Accepted { get; set; }
+    /// <summary>The address asks for a search instead of the whole list, or for the whole list. Null: as the environment is set.</summary>
+    public bool? Search { get; set; }
+    /// <summary>The person who allowed this call.</summary>
+    public string? ApprovedBy { get; set; }
 }
 
 /// <param name="Hidden">The tool does not exist for this caller. The endpoint answers with a protocol error.</param>
@@ -34,7 +39,7 @@ public sealed record CallOutcome(bool Hidden, string? Code, string Text, JsonEle
 }
 
 /// <summary>The only path from a request to a backend. MCP calls and tests in the portal both use it.</summary>
-public sealed class CallPipeline(IPolicyPoint policy, ICallLimiter limiter, ICredentialSource credentials, HttpExecutor executor, IInvocationSink sink, TimeProvider time, ILogger<CallPipeline> log, IArgumentCapture? capture = null)
+public sealed class CallPipeline(IPolicyPoint policy, ICallLimiter limiter, ICredentialSource credentials, HttpExecutor executor, IInvocationSink sink, TimeProvider time, ILogger<CallPipeline> log, IArgumentCapture? capture = null, ICallGuard? guard = null)
 {
     public const int MaxResult = 100_000;
     /// <summary>One text for every tool a caller cannot see, so that nothing can be learned from it.</summary>
@@ -55,7 +60,7 @@ public sealed class CallPipeline(IPolicyPoint policy, ICallLimiter limiter, ICre
             try
             {
             log.Call(s.CorrelationId, outcome, o.Code, d.ToolId, r.Number, o.Execution?.Status, o.Execution?.Attempts ?? 0, (long)ms, s.Origin);
-            sink.Record(new(s.CorrelationId, s.Accepted, r.Organization, r.Project, r.Environment, r.Number, d.ToolId, d.Name, s.Principal.Id, s.Principal.Kind, s.Origin, outcome, o.Code, o.Execution?.Status, o.Execution?.Attempts ?? 0, (long)ms, o.Execution?.SentAt));
+            sink.Record(new(s.CorrelationId, s.Accepted, r.Organization, r.Project, r.Environment, r.Number, d.ToolId, d.Name, s.Principal.Id, s.Principal.Kind, s.Origin, outcome, o.Code, o.Execution?.Status, o.Execution?.Attempts ?? 0, (long)ms, o.Execution?.SentAt, d.Risk, s.ApprovedBy));
             if (capture?.Wanted(s.Snapshot.Key) is { } hide) capture.Keep(s.Snapshot.Key, s.CorrelationId, d.Name, ArgumentRedactor.Clean(d, arguments, hide));
             }
             catch (Exception) { log.EventLost(s.CorrelationId); } // the call is done; only its record is lost
@@ -95,14 +100,28 @@ public sealed class CallPipeline(IPolicyPoint policy, ICallLimiter limiter, ICre
         if (!s.Snapshot.Destinations.TryGetValue(d.Request.DestinationId, out var destination)) return (Fail(s, "TOOL_UNAVAILABLE", "The tool's API address was withdrawn.", "Ask the administrator."), 0);
         var request = RequestBuilder.Build(d, destination, args, check.Digits, s.CorrelationId);
 
+        var rules = guard?.Settings(env) ?? GuardSettings.None; var person = rules.PerUser && d.Auth.Mode == "service" ? guard!.PersonOf(env, s.Principal.Id) : null;
+        if (rules.PerUser && d.Auth.Mode == "service" && person is null) return (Fail(s, "CREDENTIAL_REQUIRED", "Here each person uses their own API account, and this access key belongs to nobody. Nothing was sent.", $"Make a personal key: {guard!.Link(env, "me")}"), 0);
+        // A person who tries a tool in the portal is already deciding about it.
+        if (s.Origin != "test" && rules.Asks(d.Risk))
+        {
+            GuardAnswer answer; using (Telemetry.Source.StartActivity("approval")) answer = await guard!.AskAsync(env, d, s.Principal, request, ct); var link = guard.Link(env, "approvals");
+            if (answer.State == "denied") return (Fail(s, "APPROVAL_DENIED", "A person looked at this call and refused it. Nothing was sent.", "Do not try it again. Ask the user what they want instead."), 0);
+            if (answer.State == "full") return (Fail(s, "RATE_LIMITED", "Too many calls are waiting for a person. Nothing was sent.", $"Ask the user to decide about them: {link}"), 0);
+            if (answer.State != "approved") return (Fail(s, "APPROVAL_REQUIRED", "A person must allow this call first. Nothing was sent.", $"Ask the user to open {link} and decide. After that, call the tool again with exactly the same values."), 0);
+            s.ApprovedBy = answer.By; s.Accepted = time.GetUtcNow(); // the time that a person needed does not count
+        }
+
         var deadline = s.Accepted.AddSeconds(d.TimeoutSeconds); CredentialPlacement? place = null; StoredCredential? credential = null;
         if (d.Auth.Mode == "service")
             using (Telemetry.Source.StartActivity("credential"))
             {
                 place = r.Credentials.FirstOrDefault(c => c.Ref == d.Auth.CredentialRef);
-                try { credential = await credentials.GetAsync(r.Organization, r.Project, r.Environment, d.Auth.CredentialRef!, new(CredentialPurpose.BackendCall, destination.Origin), ct).AsTask().WaitAsync(deadline - time.GetUtcNow() is var left && left > TimeSpan.Zero ? left : TimeSpan.Zero, time, ct); }
+                try { credential = await credentials.GetAsync(r.Organization, r.Project, r.Environment, d.Auth.CredentialRef!, new(CredentialPurpose.BackendCall, destination.Origin, person), ct).AsTask().WaitAsync(deadline - time.GetUtcNow() is var left && left > TimeSpan.Zero ? left : TimeSpan.Zero, time, ct); }
                 catch (TimeoutException) { return (Fail(s, "BACKEND_TIMEOUT", "The API credential could not be read in time. Nothing was sent.", "Try again in a moment."), 0); }
+                catch (CodedException e) when (e.Code is "CREDENTIAL_REJECTED" or "BACKEND_UNAVAILABLE" or "EGRESS_BLOCKED") { return (Fail(s, e.Code, e.Message + " Nothing was sent.", e.Next), 0); }
                 catch (Exception e) when (e is not OperationCanceledException) { log.Denied(s.CorrelationId, "credential-store", env, d.ToolId); }
+                if (credential is null && person is not null) return (Fail(s, "CREDENTIAL_REQUIRED", "You have not signed in to this API yet. Nothing was sent.", $"Sign in to it here: {guard!.Link(env, "me")}"), 0);
             }
         ExecutionResult x; var began = Stopwatch.GetTimestamp(); long spent;
         using (credential?.Value) using (Telemetry.Source.StartActivity("backend"))
@@ -114,8 +133,9 @@ public sealed class CallPipeline(IPolicyPoint policy, ICallLimiter limiter, ICre
             { log.InternalError(s.CorrelationId, "call: " + e.GetType().Name); return (Fail(s, "OUTCOME_UNKNOWN", "MCPOnce failed while the request was on its way. The action may have happened. Do not repeat this action until you have checked it.", "Check in the application itself, or ask its administrator."), Stopwatch.GetTimestamp() - began); }
             spent = Stopwatch.GetTimestamp() - began;
         }
+        if (x.Code == "CREDENTIAL_REJECTED" && place is not null && credentials.Refused(r.Organization, r.Project, r.Environment, place.Ref, person)) x = x with { Message = "The API no longer accepted the sign-in. MCPOnce signs in again for the next call.", Next = "Call the tool once more. If it fails again, ask the administrator to check the API sign-in." };
         using (Telemetry.Source.StartActivity("response"))
-            try { return (Respond(s, tool, x, request, args), spent); }
+            try { return (Respond(s, tool, x, request, args, rules), spent); }
             catch (Exception e) // the call is over, so an answer that cannot be handled must never read like a call that failed
             {
                 log.InternalError(s.CorrelationId, "answer: " + e.GetType().Name); var write = !Risk.IsRead(d.Risk);
@@ -123,7 +143,7 @@ public sealed class CallPipeline(IPolicyPoint policy, ICallLimiter limiter, ICre
             }
     }
 
-    private CallOutcome Respond(CallScope s, CompiledTool tool, ExecutionResult x, BuiltRequest request, JsonElement args)
+    private CallOutcome Respond(CallScope s, CompiledTool tool, ExecutionResult x, BuiltRequest request, JsonElement args, GuardSettings rules)
     {
         var d = tool.Definition;
         if (x.Code is not null)
@@ -131,7 +151,7 @@ public sealed class CallPipeline(IPolicyPoint policy, ICallLimiter limiter, ICre
             // The status-check tool is named only to a caller who may use it.
             var next = x.Next;
             if (x.Code == "OUTCOME_UNKNOWN" && d.StatusCheckTool is { } c && !(s.Snapshot.ByName.TryGetValue(c, out var ct) && PolicyPoint.CanSee(s.Principal, ct.Definition, s.PublicView))) next = "Check in the application itself, or ask its administrator.";
-            return Fail(s, x.Code, x.Message, next) with { Execution = x };
+            return Fail(s, x.Code, Masker.Text(x.Message, rules), next) with { Execution = x };
         }
         string? warning = x.Warning; var read = Risk.IsRead(d.Risk); JsonObject? page = null;
         if (d.Response.Page is not null) { (page, var refused) = Paging.Read(d, request, args, x.Data, x.Link); if (refused is not null) { log.PageRefused(s.CorrelationId, d.ToolId); warning = $"{warning} {refused}".Trim(); } }
@@ -141,6 +161,7 @@ public sealed class CallPipeline(IPolicyPoint policy, ICallLimiter limiter, ICre
             if (d.Response.Strict) return Fail(s, "RESPONSE_INVALID", !read ? $"The API accepted the request, but its answer does not match its description. {ExecutionResult.Done(x.Attempts)}" : "The API's answer does not match its description.", !read ? "Do not repeat it. Check the result in the application." : "Tell the administrator that the API may have changed.") with { Execution = x };
             warning = $"{warning} The answer differs from the API's description, so some fields may be missing or new.".Trim();
         }
+        if (rules.Masks && x.Data is { } open) wrapped = Wrap(x.Status!.Value, Masker.Mask(open, rules), page);
         if (x.Data is null) return new(false, null, x.Status == 202 ? "The API accepted the request and has not finished it yet (status 202)." : $"Completed. The API returned no content (status {x.Status}).", wrapped, warning, x);
         var text = wrapped.GetRawText();
         if (text.Length > MaxResult) return Fail(s, "RESPONSE_TOO_LARGE", $"The answer has {text.Length.ToString("N0", CultureInfo.InvariantCulture)} characters. The limit is {MaxResult.ToString("N0", CultureInfo.InvariantCulture)}.{(Risk.IsRead(d.Risk) ? "" : " The action was carried out.")}", Risk.IsRead(d.Risk) ? "Ask for less, for example with a filter or a smaller page." : "Do not repeat it. Check the result in the application.") with { Execution = x };

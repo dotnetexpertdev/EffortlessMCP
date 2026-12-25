@@ -1,21 +1,38 @@
 # MCPOnce
 
-Turns a web API into an MCP server, so that Claude Code, Cursor, VS Code and other AI applications can use it. You give it the API's OpenAPI (Swagger) description, tick the tools the AI may use, and get an MCP address. The API itself is not changed.
+Turns a web API into an MCP server, so that Claude Code, Cursor, VS Code and other AI applications can use it. You paste the link to your API, tick what the AI may do, and connect your AI application. The API itself is not changed.
 
 ```
 AI application  ->  MCPOnce (checks the key, the tool and the inputs)  ->  your API
 ```
 
-**Status:** an early version for use on your own computer. It has one user, and it is not ready to be put online: it refuses to start in production mode.
+**Status:** an early version (0.1). It is free and open source under the [Apache License 2.0](LICENSE).
 
-## What you need
+What it does that a plain converter does not:
 
-- Windows 10 or 11
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/), for the database
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), version 10.0.401 or later
-- An API with an OpenAPI 3.0 or 3.1 description, as JSON or YAML
+- **A person allows risky calls.** Before the AI changes data, you see the exact request and allow or refuse it.
+- **It suggests the tools.** Write "show open orders" and it ticks what fits. For a large API, the AI gets a search instead of hundreds of tools.
+- **It stays signed in.** It signs in to your API and renews the token by itself.
+- **It can hide personal data** from the AI.
+- **It grades your API** for AI use, says what to improve, and checks your own sample questions.
+- **It keeps an audit record:** who called what, when, and who allowed it. You can download it.
 
-## Start
+## Start on Windows
+
+1. Unpack `mcponce-<version>-win-x64.zip`.
+2. Double-click **Start MCPOnce.cmd**. The browser opens, signed in.
+
+It needs no Docker, no .NET and no installation. The first start takes about half a minute. Keep the window open while you use MCPOnce, and close it to stop. Windows may warn about an unknown publisher, because the program is not signed yet.
+
+To use another port for MCPOnce itself: `"Start MCPOnce.cmd" --port 7500`.
+
+## Start on a server, for a team
+
+People then have their own accounts and roles, and it runs behind https. See [Team server](docs/Team-Server.md).
+
+## Start from the source code
+
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (10.0.401 or later) and [Docker Desktop](https://www.docker.com/products/docker-desktop/) for the database.
 
 ```
 git clone https://github.com/dotnetexpertdev/MCPOnce.git
@@ -23,70 +40,41 @@ cd MCPOnce
 .\start.cmd
 ```
 
-The first start builds the program and takes about a minute, or longer while Docker downloads the database. Then the browser opens. Sign in with the password shown in the window. Keep the window open, and press Ctrl+C to stop.
+To make the Windows download yourself: `powershell -ExecutionPolicy Bypass -File deploy\pack.ps1`.
 
-**For an API on your own computer,** name its port. Otherwise MCPOnce refuses to call it:
+## Three steps
 
-```
-.\start.cmd -LocalApi 5000
-.\start.cmd -LocalApi 5000,5001
-```
+1. **Your API.** Paste the link to it and choose **Next**. The page that shows your API is fine, for example `http://localhost:5000/swagger`. A link to the description itself (`openapi.json`) works too, and so does a file.
+2. **What the AI may do.** Tick it. For a large API, first write in a few words what you want help with, and MCPOnce ticks what fits. Then say how to sign in to the API, if it needs a login.
+3. **Connect your AI.** Choose your application and follow the steps. The page says when it is connected.
 
-This works with `http`, not `https`. Write `127.0.0.1` in the links, not `localhost`.
+No API at hand? Choose **Try it with an example**. Its API key is `special-key`.
 
-Another port for MCPOnce itself: `.\start.cmd -Port 7500`.
+For an API on this computer, use its `http` link, not `https`. Entering the link allows MCPOnce to call that program. You can take this back on the first page.
 
-## Make an API ready
+You can change everything later: open your API from the first page.
 
-1. **Read the API.** Enter a name and the link to the description, for example `https://api.example.com/openapi.json` or `http://127.0.0.1:5000/swagger/v1/swagger.json`. You can also choose a file. Fill in **API address** if the description does not say where the API is, which is common with .NET APIs: `http://127.0.0.1:5000`.
-2. **Choose the tools.** Start with a few that only read. Tools marked "changes data" or "check carefully" can change or delete something.
-3. **Enter the API's key,** if it needs one. Choose how the API expects it. If the choice is `Header` with the name `Authorization`, write the whole value: `Bearer <your token>`.
-4. Choose **Make the MCP server ready**. The page shows the MCP address and an access key. The key is shown only once.
+## When the AI wants to change data
 
-To try it without an API of your own, use `https://petstore3.swagger.io/api/v3/openapi.json` with the key `special-key`.
-
-## Connect an AI application
-
-**Claude Code.** Copy the command from the page and run it in the folder where you use Claude:
-
-```
-claude mcp add --transport http my-api http://127.0.0.1:7400/mcp/my-apis/my-api/development --header "Authorization: Bearer <access key>"
-claude mcp list
-```
-
-**Cursor and others:**
-
-```json
-{
-  "mcpServers": {
-    "my-api": {
-      "type": "http",
-      "url": "http://127.0.0.1:7400/mcp/my-apis/my-api/development",
-      "headers": { "Authorization": "Bearer <access key>" }
-    }
-  }
-}
-```
-
-VS Code uses `"servers"` instead of `"mcpServers"`.
-
-Then ask, for example: "Use my-api to list the latest orders."
+The call waits, and every MCPOnce page says so. Look at the request, and allow or refuse it. The AI waits up to 40 seconds. If you need longer, decide later and ask the AI to try again within 10 minutes. You can change this under **Settings**. APIs that you added with an earlier version do not ask until you switch it on.
 
 ## Good to know
 
+- **Hiding personal data is off** until you switch it on under **Settings**. It goes by the names of fields and cannot recognise everything.
 - **The AI never sees the API's key.** It does see the answers of the API, so use test data.
 - **A failed call is not repeated by itself,** so nothing is saved twice.
-- **Your data is not in this folder.** It is in Docker (`mcponce-db`, volume `mcponce-data`) and in `%LOCALAPPDATA%\MCPOnce`. That second folder holds the keys that open the data. Do not delete or share it.
+- **Your data is not in this folder.** The Windows download keeps it in `%LOCALAPPDATA%\MCPOnce\app`, with the keys that open it. Do not delete or share that folder. Started from the source code, it is in Docker (volume `mcponce-data`) and in `%LOCALAPPDATA%\MCPOnce`. The two do not share their data.
 
 ## When something does not work
 
 | What you see | What to do |
 |---|---|
-| "Docker could not do" | Start Docker Desktop |
-| A .NET SDK is missing | Install the .NET 10 SDK |
-| The address is refused | For an API on your computer, use `-LocalApi <port>` and `127.0.0.1` |
-| "The description does not say where the API is" | Fill in **API address** |
-| The API rejected the credential | The key or token is wrong or has expired. Open the API again from the start page, enter a new one and save. The connected AI application keeps working |
+| Windows lacks the Visual C++ Redistributable | Install it from the link in the message, and start again |
+| "Docker could not do" (source code only) | Start Docker Desktop |
+| "Could not find the description of an API" | Check that your API is running. Otherwise ask its maker for the OpenAPI or Swagger link |
+| "The description does not say where the API is" | Check the address that MCPOnce suggests, and choose **Next** again |
+| The API rejected the credential | The key is wrong or has expired. Open your API and enter the login again. If tokens end after a while, choose user name and password: MCPOnce then renews them. The connected AI application keeps working |
+| "A person must allow this call first" | Open **Approvals** and answer |
 | The AI application shows no tools | Check that the MCPOnce window is open, and run `claude mcp list` |
 
 ## For developers

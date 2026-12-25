@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using MCPOnce.Features.Guard.Contracts;
+using MCPOnce.Features.Identity.Data;
 using MCPOnce.Features.Observability.Contracts;
 using MCPOnce.Features.Organizations.Data;
 using MCPOnce.Features.ToolRegistry.Contracts;
@@ -12,21 +14,24 @@ namespace MCPOnce.Features.Organizations.Contracts;
 
 public sealed record OrganizationInfo(string Id, string Name, string Slug, string Role);
 public sealed record ProjectInfo(string Id, string Name, string Slug, string ETag, IReadOnlyList<EnvironmentInfo> Environments);
-public sealed record EnvironmentInfo(string OrganizationId, string OrganizationSlug, string ProjectId, string ProjectSlug, string ProjectName, string Id, string Name, string Slug, string Type, string Delivery, bool Disabled, bool SyncCompatible, EnvironmentPolicy Policy, string ETag, DateTimeOffset? CaptureUntil = null);
+public sealed record EnvironmentInfo(string OrganizationId, string OrganizationSlug, string ProjectId, string ProjectSlug, string ProjectName, string Id, string Name, string Slug, string Type, string Delivery, bool Disabled, bool SyncCompatible, EnvironmentPolicy Policy, string ETag, DateTimeOffset? CaptureUntil = null, GuardSettings? Guard = null) { public GuardSettings Rules => Guard ?? GuardSettings.None; }
 
 public sealed partial class OrganizationService(Tenancy tenancy, ILogger<OrganizationService> log)
 {
     private static readonly HashSet<string> Reserved = ["admin", "api", "app", "assets", "auth", "billing", "docs", "health", "help", "hooks", "link", "local", "login", "mcp", "mcponce", "new", "public", "runtime", "settings", "signin", "signout", "status", "support", "system", "well-known", "www"];
     private static readonly string[] Types = ["Development", "Staging", "Production"];
+    public async Task<bool> MayCreateAsync(string userId, CancellationToken ct) => userId == LocalOperator || await tenancy.PlatformAsync(db => db.Set<AccountRow>().AnyAsync(x => x.Email == userId && x.Creator, ct), ct);
+    /// <summary>The one person of a server on their own computer. Everyone else has an account, named by an e-mail address.</summary>
+    public const string LocalOperator = "operator";
     public static EnvironmentPolicy DefaultPolicy { get; } = new(false, [], []);
 
     public static string Slug(string? s) => s is not null && SlugForm().IsMatch(s) && !Reserved.Contains(s) ? s : throw new CodedException("INPUT_INVALID", "The short name needs 3 to 40 lowercase letters, digits or hyphens, and cannot be a reserved word.");
-    public static string Suggest(string name) { var s = Naming.Snake(name).Replace('_', '-'); s = s.Length > 40 ? s[..40].Trim('-') : s; return s.Length >= 3 ? s : (s + "-api").TrimStart('-'); }
+    public static string Suggest(string name) { var s = Naming.Snake(name).Replace('_', '-'); s = s.Length > 40 ? s[..40].Trim('-') : s; return s.Length == 0 ? "my-api" : s.Length < 3 || Reserved.Contains(s) ? s + "-api" : s; }
     private static string Name(string? s) => UntrustedText.Clean(s ?? "", 100).Text is { Length: > 0 } n ? n : throw new CodedException("INPUT_INVALID", "Enter a name.");
 
     public async Task<OrganizationInfo> CreateAsync(string userId, string name, string slug, CancellationToken ct)
     {
-        name = Name(name); slug = Slug(slug); var id = Ids.New("org");
+        name = Name(name); slug = Slug(slug); var id = Ids.New("org"); if (!await MayCreateAsync(userId, ct)) throw new CodedException("PERMISSION_DENIED", "Your account cannot make an organisation.", "Ask the person who runs this server, or join an organisation that exists.");
         // Row security hides other organisations, so the unique index is what decides.
         await tenancy.RunAsync(id, db => { db.Add(new OrganizationRow { OrganizationId = id, Name = name, Slug = slug }); db.Add(new MembershipRow { OrganizationId = id, UserId = userId, Role = "Owner" }); return Task.CompletedTask; }, ct);
         log.Audited("organization.create", id, userId, id); return new(id, name, slug, "Owner");
@@ -59,7 +64,7 @@ public sealed partial class OrganizationService(Tenancy tenancy, ILogger<Organiz
             }
             db.Add(new ProjectRow { OrganizationId = a.OrganizationId, Id = id, Name = name, Slug = slug });
             foreach (var t in Types)
-                db.Add(new EnvironmentRow { OrganizationId = a.OrganizationId, Id = Ids.New("env"), ProjectId = id, Name = t, Slug = t.ToLowerInvariant(), Type = t, VerifierKey = RandomNumberGenerator.GetBytes(32), Policy = JsonSerializer.Serialize(DefaultPolicy, JsonText.Web) });
+                db.Add(new EnvironmentRow { OrganizationId = a.OrganizationId, Id = Ids.New("env"), ProjectId = id, Name = t, Slug = t.ToLowerInvariant(), Type = t, VerifierKey = RandomNumberGenerator.GetBytes(32), Policy = JsonSerializer.Serialize(DefaultPolicy, JsonText.Web), Approvals = GuardSettings.Fresh.Approvals, ToolSearch = GuardSettings.Fresh.ToolSearch });
             await db.SaveChangesAsync(ct); log.Audited("project.create", id, a.Id, a.OrganizationId);
             return (await ReadAsync(db, a.OrganizationId, p => p.Id == id, ct))[0];
         }, ct);
@@ -79,7 +84,7 @@ public sealed partial class OrganizationService(Tenancy tenancy, ILogger<Organiz
         return [.. projects.Select(p => new ProjectInfo(p.Id, p.Name, p.Slug, Tag(p.Version), [.. envs.Where(e => e.ProjectId == p.Id).OrderBy(e => e.Type switch { "Development" => 0, "Staging" => 1, _ => 2 }).Select(e => Info(slug, p, e))]))];
     }
     private static string Tag(uint v) => $"\"{v:x}\"";
-    private static EnvironmentInfo Info(string org, ProjectRow p, EnvironmentRow e) => new(e.OrganizationId, org, p.Id, p.Slug, p.Name, e.Id, e.Name, e.Slug, e.Type, e.Delivery, e.Disabled, e.SyncCompatible, JsonSerializer.Deserialize<EnvironmentPolicy>(e.Policy, JsonText.Web)!, Tag(e.Version), e.CaptureUntil);
+    private static EnvironmentInfo Info(string org, ProjectRow p, EnvironmentRow e) => new(e.OrganizationId, org, p.Id, p.Slug, p.Name, e.Id, e.Name, e.Slug, e.Type, e.Delivery, e.Disabled, e.SyncCompatible, JsonSerializer.Deserialize<EnvironmentPolicy>(e.Policy, JsonText.Web)!, Tag(e.Version), e.CaptureUntil, new(e.Approvals, e.MaskPersonal, e.MaskFields, e.ToolSearch, e.PerUser));
 
     public async Task<ProjectInfo> RenameProjectAsync(Actor a, string projectId, string name, string? ifMatch, CancellationToken ct)
     {
@@ -126,6 +131,7 @@ public sealed partial class OrganizationService(Tenancy tenancy, ILogger<Organiz
             foreach (var u in there.Concat(live).Concat(signIn)) if (Uri.TryCreate(u, UriKind.Absolute, out var at)) Permissions.DemandPort(a, at);
         }
         if (delivery is not null) e.Delivery = delivery is "hosted" or "private" ? delivery : throw new CodedException("INPUT_INVALID", "Choose where the environment runs.");
+        if (e.Delivery == "private" && (e.Approvals != "off" || e.MaskPersonal || e.MaskFields.Length > 0 || e.PerUser)) throw new CodedException("CONFLICT", "A private runtime cannot ask a person first, hide personal data or use each person's own account.", "Somebody who may change the safety rules must switch these off first.");
         if (syncCompatible is { } s) e.SyncCompatible = s; if (delivery is not null && e.Type == "Production") Permissions.Demand(a, Act.PublishProduction, e.Type); // it changes who serves the live tools
         if (policy is not null)
         {
@@ -146,6 +152,17 @@ public sealed partial class OrganizationService(Tenancy tenancy, ILogger<Organiz
         if (issuers.Count > 10 || (p.AllowedOrigins?.Count ?? 0) > 100 || p.AllowedOrigins?.Any(string.IsNullOrEmpty) == true) throw Bad("The list of sign-in services or web origins is not valid.");
         return p with { Issuers = issuers, AllowedOrigins = p.AllowedOrigins ?? [] };
     }
+
+    /// <summary>Rules for every call. They take effect at once and do not wait for a release.</summary>
+    public Task<EnvironmentInfo> SetRulesAsync(Actor a, string environmentId, string? ifMatch, GuardSettings r, CancellationToken ct) => tenancy.RunAsync(a.OrganizationId, async db =>
+    {
+        var e = await db.Set<EnvironmentRow>().SingleOrDefaultAsync(x => x.OrganizationId == a.OrganizationId && x.Id == environmentId, ct) ?? throw Tenancy.NotFound(); Permissions.Demand(a, Act.SetPolicy, e.Type); Match(ifMatch, Tag(e.Version), "Another person saved these settings.");
+        if (r.Approvals is not ("off" or "high-impact" or "writes") || r.ToolSearch is not ("off" or "auto" or "on")) throw new CodedException("INPUT_INVALID", "Choose one of the offered values.");
+        var fields = (r.MaskFields ?? []).Select(f => f.Trim()).Where(f => f.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(); if (fields.Length > 100 || fields.Any(f => f.Length > 100)) throw new CodedException("INPUT_INVALID", "Name at most 100 fields to hide.");
+        if (e.Delivery == "private" && (r.Approvals != "off" || r.MaskPersonal || fields.Length > 0 || r.PerUser)) throw new CodedException("CONFLICT", "A private runtime does not know these rules, so they would not protect anything.");
+        if (e.PerUser && !r.PerUser && await db.Database.SqlQuery<bool>($"select exists(select 1 from tool_registry.tool where organization_id = {a.OrganizationId} and environment_id = {environmentId} and choices::json->>'authMode' = 'per-user') as \"Value\"").SingleAsync(ct)) throw new CodedException("CONFLICT", "Some tools must use each person's own API account.", "Change that in the settings of these tools first.");
+        e.Approvals = r.Approvals; e.MaskPersonal = r.MaskPersonal; e.MaskFields = fields; e.ToolSearch = r.ToolSearch; e.PerUser = r.PerUser; await db.SaveChangesAsync(ct); log.Audited("environment.rules", environmentId, a.Id, a.OrganizationId); return await FindAsync(db, a.OrganizationId, environmentId, ct);
+    }, ct);
 
     /// <summary>Takes effect at once and does not wait for a release.</summary>
     public Task SetDisabledAsync(Actor a, string environmentId, bool disabled, CancellationToken ct) => tenancy.RunAsync(a.OrganizationId, async db =>

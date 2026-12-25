@@ -138,6 +138,12 @@ public sealed class HttpExecutor(EgressGuard guard, ICallLimiter limiter, TimePr
         return single ? pool.Single : pool.Reused;
     }
 
+    /// <summary>
+    /// APIs that answer with HTTP/1.0. They close the connection after each answer without saying so, and .NET could give it to the next call while it closes.
+    /// That call would fail, because nothing is repeated here. So each call gets its own connection.
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _closing = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>One attempt. <c>Doubt</c>: a request that nobody confirmed as harmless left this process, and nothing says whether it was carried out.</summary>
     private async Task<(ExecutionResult Result, bool Retryable, bool Doubt)> OnceAsync(ExecutionRequest x, bool write, bool mayRepeat, string? key, int attempt, Held held, CancellationTokenSource budget, CancellationToken both, CancellationToken caller)
     {
@@ -146,7 +152,9 @@ public sealed class HttpExecutor(EgressGuard guard, ICallLimiter limiter, TimePr
         HttpResponseMessage? res = null;
         try
         {
-            res = await Client(x, write && !mayRepeat).SendAsync(req, HttpCompletionOption.ResponseHeadersRead, both);
+            var origin = req.RequestUri!.GetLeftPart(UriPartial.Authority);
+            res = await Client(x, (write && !mayRepeat) || _closing.ContainsKey(origin)).SendAsync(req, HttpCompletionOption.ResponseHeadersRead, both);
+            if (res.Version < HttpVersion.Version11 && _closing.Count < 1000) _closing.TryAdd(origin, true);
             var status = (int)res.StatusCode;
             var refused = tool.Response.NotProcessedStatuses?.Contains(status) == true;
             if (status is >= 200 and < 300) return (await SuccessAsync(x, res, status, write, attempt, sentAt, held, both), false, false);

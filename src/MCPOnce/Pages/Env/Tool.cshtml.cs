@@ -43,12 +43,14 @@ public sealed class ToolModel(OrganizationService o, CatalogueService catalogue,
     private static readonly JsonSerializerOptions Indented = new(JsonText.Web) { WriteIndented = true };
     private static object? Sample(JsonElement s) => s.ValueKind == JsonValueKind.Object && s.TryGetProperty("enum", out var e) && e.GetArrayLength() > 0 ? e[0] : Importer.TopType(s) switch { "integer" or "number" => 1, "boolean" => true, "array" => Array.Empty<int>(), "object" => new { }, _ => "text" };
 
-    public Task<IActionResult> OnPostApproveAsync(string fingerprint) => Do(async () => { await catalogue.ApproveAsync(Actor, Env.Id, [(Id, fingerprint)], Ct); return "Approved. It is not live until you publish."; });
-    public Task<IActionResult> OnPostWithdrawAsync() => Do(async () => { await catalogue.WithdrawAsync(Actor, Id, Ct); return "The approval is withdrawn. The tool leaves with the next release. To stop calls now, disable it."; });
+    public Task<IActionResult> OnPostApproveAsync(string fingerprint) => Do(async () => { await catalogue.ApproveAsync(Actor, Env.Id, [(Id, fingerprint)], Ct); return "Allowed. Your AI sees it after you publish."; });
+    public Task<IActionResult> OnPostWithdrawAsync() => Do(async () => { await catalogue.WithdrawAsync(Actor, Id, Ct); return "No longer allowed. This applies after you publish. To stop it at once, use \"Stop it now\"."; });
     public Task<IActionResult> OnPostDisableAsync() => Do(async () => { await catalogue.SetDisabledAsync(Actor, Id, true, Ct); return "Calls to this tool are refused from now on."; });
     public Task<IActionResult> OnPostEnableAsync() => Do(async () => { await catalogue.SetDisabledAsync(Actor, Id, false, Ct); return "The tool may be called again."; });
-    public Task<IActionResult> OnPostClassifyAsync(string risk, string? reason) { Need(reason?.Trim().Length >= 10, "reason", "Give a reason of at least 10 characters."); return Do(async () => { await catalogue.ClassifyAsync(Actor, Id, risk, reason!, Ct); return "The class is set."; }, "risk"); }
+    public Task<IActionResult> OnPostClassifyAsync(string risk, string? reason) { Need(reason?.Trim().Length >= 10, "reason", "Give a reason of at least 10 characters."); return Do(async () => { await catalogue.ClassifyAsync(Actor, Id, risk, reason!, Ct); return "Saved."; }, "risk"); }
     public Task<IActionResult> OnPostPublicAsync(bool on) => Do(async () => { await catalogue.SetPublicAsync(Actor, Id, on, Ct); return on ? "It can be offered without sign-in after the next release." : "It needs sign-in again after the next release."; });
+
+    public Task<IActionResult> OnPostTextAsync(string? title, string? description) => Do(async () => { await catalogue.SetTextAsync(Actor, Id, title, description, Ct); return "Saved. It applies from the next release."; }, "description");
 
     public Task<IActionResult> OnPostSettingsAsync(string? timeout, string? groups, string? repeat, string? header, string? why, bool perUser, string? errorFields, string? failedItems, string? doneItems, string? notProcessed, string? checkTool, string? pageFrom, string? pageInputs, string? fingerprint, string? address)
     {
@@ -63,7 +65,7 @@ public sealed class ToolModel(OrganizationService o, CatalogueService catalogue,
 
     public Task<IActionResult> OnPostPreviewAsync(string? arguments) => Show(async () =>
     {
-        var args = Parse(arguments); var (tool, dest, cred) = await catalogue.DefinitionAsync(Actor.OrganizationId, Id, Ct); var check = new SchemaValidator(tool.InputSchema).Check(args); if (!check.Ok) throw new CodedException("INPUT_INVALID", $"INPUT_INVALID: {string.Join(" ", check.Problems.Take(10))}");
+        var args = Parse(arguments); var (tool, dest, cred) = await catalogue.DefinitionAsync(Actor.OrganizationId, Id, Ct); var check = new SchemaValidator(tool.InputSchema).Check(args); if (!check.Ok) throw new CodedException("INPUT_INVALID", $"{string.Join(" ", check.Problems.Take(10))}");
         Preview = RequestBuilder.Build(tool, dest, args, check.Digits, "(new for each call)"); Parts.AddRange(Preview.Parts); var address = Preview.Address; var headers = Preview.Headers.Select(h => $"{h.Key}: {h.Value}").ToList();
         if (cred is not null)
         {
