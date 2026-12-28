@@ -1,0 +1,25 @@
+@page "/o/{org}/{project}/{env}/runtimes"
+@model EffortlessMCP.Pages.Env.RuntimesModel
+@{ ViewData["Title"] = "Run it on your own server"; ViewData["At"] = "runtimes"; var now = DateTimeOffset.UtcNow; }
+@if (Model.Env.Delivery == "hosted") { <p>The calls to your API are made by this EffortlessMCP. If another computer must make them, for example inside a company network, you can choose that under <a href="@Model.Base/settings">Settings</a>.</p> }
+else
+{
+@if (Model.NewCode is { } c)
+{
+    <section class="card secretbox" role="status" tabindex="-1" data-focus><p><strong>Copy this code now. It is not shown again.</strong> It works once, for @Model.Project.Name @Model.Env.Name, until @BasePage.When(Model.CodeInfo!.ExpiresAt).</p><p><code class="big" data-secret>@c</code></p>
+    <p>On the computer that can reach your API, run this. It asks for the code.</p>
+    <pre>effortlessmcp enroll --management @Model.Management</pre></section>
+}
+@foreach (var r in Model.Runtimes)
+{
+    <section class="card"><h2>@(r.Label ?? "Runtime") <span class="tag @(r.Connected(now) ? "good" : "bad")">@(r.Connected(now) ? "Connected" : "Not connected")</span></h2>
+    <dl class="facts"><div><dt>Last contact</dt><dd>@BasePage.When(r.LastContactAt)</dd></div><div><dt>Version</dt><dd>@r.Version on @r.Platform</dd></div><div><dt>Configuration</dt><dd>@(r.Acknowledged == r.Revision ? $"up to date (revision {r.Revision})" : $"revision {r.Acknowledged} in use, {r.Revision} offered")@if (r.LastResult is { } l) { <br><span class="quiet">@l</span> }</dd></div>
+    @if (r.Report is { } p) { <div><dt>MCP address</dt><dd><code>@(p.Endpoint)/mcp/@Model.ProjectSlug/@Model.EnvSlug</code></dd></div><div><dt>Credentials</dt><dd>@(p.Credentials.Count == 0 ? "none needed" : string.Join(", ", p.Credentials.Select(c => $"{c.Key}: {(!c.Value ? "missing" : p.Rejected?.Contains(c.Key) == true ? "refused by the API" : "set")}")))</dd></div> @if (p.Problem is { } x) { <div><dt>Problem</dt><dd>@x</dd></div> } }
+    </dl>
+    @if (Model.May(Act.ManageRuntimes)) { <details><summary>This runtime has no connection</summary><p>Download its newest configuration, carry the file to that computer and run <code>effortlessmcp config import &lt;file&gt;</code> there. The file is signed for this runtime only and holds no secret.</p><form method="post" asp-page-handler="Export">@Html.AntiForgeryToken()<input type="hidden" name="runtimeId" value="@r.Id"><button class="second">Download the configuration</button></form></details> }</section>
+}
+<section class="card" id="codes"><h2>Add a runtime</h2>
+@if (Model.May(Act.ManageRuntimes)) { <form method="post" action="@Model.Base/runtimes?handler=Code" class="narrow">@Html.AntiForgeryToken()<label for="label">Label (optional)</label><input id="label" name="label" maxlength="64" placeholder="Head office server"><label for="minutes">Minutes until the code ends</label><input id="minutes" name="minutes" type="number" min="5" max="60" value="15"><button>Create enrolment code</button></form> }
+@if (Model.Codes.Count > 0) { <h3>Codes</h3><div class="scroll" tabindex="0" role="region" aria-label="Codes"><table><thead><tr><th scope="col">Begins with</th><th scope="col">Label</th><th scope="col">State</th><th scope="col">Ends</th><th scope="col"><span class="sr">Action</span></th></tr></thead><tbody>@foreach (var x in Model.Codes) { <tr><td><code>@x.Hint</code></td><td>@x.Label</td><td>@x.State</td><td>@BasePage.When(x.ExpiresAt)</td><td>@if (x.State == "Active") { <form method="post" asp-page-handler="Cancel">@Html.AntiForgeryToken()<input type="hidden" name="codeId" value="@x.Id"><button class="danger">Cancel<span class="sr"> code @x.Hint</span></button></form> }</td></tr> }</tbody></table></div> }
+</section>
+}

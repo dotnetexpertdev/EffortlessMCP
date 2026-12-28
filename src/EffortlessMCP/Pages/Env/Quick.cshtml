@@ -1,0 +1,40 @@
+@page "/o/{org}/{project}/{env}/quick"
+@model EffortlessMCP.Pages.Env.QuickModel
+@{ ViewData["Title"] = Model.NewKey is null ? "What may the AI do?" : "Ready. Now connect your AI"; ViewData["At"] = "quick"; var usable = Model.Tools.Where(t => t.State != "Disabled").ToList(); }
+@if (Model.NewKey is { } key)
+{
+    <partial name="_Steps" model="3" />
+    <partial name="_Connect" model="@(new ConnectInfo(Model.ProjectSlug, Model.McpAddress, key, Model.Ask, $"{Model.Base}/quick?handler=Seen&since={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}"))" />
+    @if (Model.Env.Rules.Approvals != "off") { <p class="card">When the AI wants to change data, it asks you first. EffortlessMCP shows the request, and you allow or refuse it. Keep this window open, or look under <a href="@Model.Base/approvals">Approvals</a>.</p> }
+    <p><a class="button second" href="@Model.Base">Done</a></p>
+}
+else
+{
+@if (!Model.Live) { <partial name="_Steps" model="2" /> }
+<p class="lead">@Model.Project.Name can do @usable.Count things. The AI can use only what you tick.</p>
+@if (usable.Count > 8)
+{
+<form method="get" class="card"><label for="goal">What do you want the AI to help with?</label><p class="hint" id="gh">Use a few simple words. EffortlessMCP then ticks what fits, and you check it.</p><div class="row"><input id="goal" name="goal" value="@Model.Goal" maxlength="300" aria-describedby="gh" placeholder="for example: show open orders"><button class="second">Find and tick</button></div>
+@if (Model.Goal is { Length: > 0 }) { <p role="status"><strong>@(Model.Suggested.Count == 0 ? "Nothing fits these words. Try other words, or tick in the list below." : $"{Model.Suggested.Count} fit. They are ticked, at the top of the list.")</strong></p> }</form>
+}
+<form method="post" class="card">@Html.AntiForgeryToken()<input type="hidden" name="origin" value="@Model.Target?.Origin">
+    <h2>Tick what the AI may do</h2>
+    <p class="row"><strong data-chosen hidden role="status"></strong><button type="button" class="link" data-untick hidden>Untick all</button></p>
+    @if (usable.Count > 8) { <label for="find" class="sr">Search in the list</label><input id="find" type="search" data-filter autocomplete="off" placeholder="Search in the list"> }
+    <fieldset id="tools" class="pick"><legend class="sr">What the AI may do</legend>
+    @foreach (var t in usable) { <label class="tool" data-name="@t.Name"><input type="checkbox" name="pick" value="@t.Id|@t.Fingerprint" checked="@Model.Ticked(t)"><span><strong>@t.Title</strong> <span class="tag @Words.Colour(t.ComingRisk)">@Words.Of(t.ComingRisk)</span>@if (t.Suspicious.Count > 0) { <span class="tag bad">Odd text: check it</span> }@if (Model.Suggested.Contains(t.Id)) { <span class="tag">Fits</span> }<span class="hint">@t.Name</span></span></label> }
+    </fieldset>
+    <p class="hint"><strong>Only reads</strong> and <strong>Reads private data</strong> change nothing. <strong>Changes data</strong> and <strong>Be careful</strong> can create, change or delete something@(Model.Env.Rules.Approvals switch { "writes" => ", and EffortlessMCP asks you each time before it happens", "high-impact" => ". Before a \"Be careful\" one, EffortlessMCP asks you each time", _ => ", and EffortlessMCP does not ask you first. You can switch that on under Settings" }).</p>
+    <h2 id="login">Does the API need a login?</h2>
+    <fieldset id="kind" class="choices"><legend class="sr">Login</legend>
+        @foreach (var (k, n, h) in new[] { ("", Model.HasSecret ? "Keep the login that is stored" : "No, anyone can use it", ""), ("login", "Yes, an e-mail or user name and a password", ""), ("bearer", "Yes, a token", "A long text. Many tokens end after a while, and then you must enter a new one here."), ("header", "Yes, an API key", "") }) { <label class="check"><input type="radio" name="kind" value="@k" checked="@(Model.Kind == k)"><span>@n@if (h.Length > 0) { <span class="hint">@h</span> }</span></label> }
+        <details open="@(Model.Kind is "query" or "basic" or "client-credentials" or "refresh")"><summary>Something else</summary>
+        @foreach (var (k, n) in new[] { ("query", "A key in the address"), ("basic", "Basic (user name and password with every call)"), ("client-credentials", SignInFields.Name("client-credentials")), ("refresh", SignInFields.Name("refresh")) }) { <label class="check"><input type="radio" name="kind" value="@k" checked="@(Model.Kind == k)"> @n</label> }</details>
+    </fieldset>
+    <div data-for="header query"><label for="parameter">Name of the key</label><p class="hint" id="ph">As the API calls it, for example <code>X-Api-Key</code>.</p><input id="parameter" name="parameter" value="@Model.Parameter" maxlength="100" aria-describedby="ph" spellcheck="false"></div>
+    <div data-for="bearer header query basic"><label for="secret"><span data-for="bearer">Token</span><span data-for="header query">Key</span><span data-for="basic">User name and password, as user:password</span></label><input id="secret" name="secret" type="password" autocomplete="off">@if (Model.Target?.Origin == "https://petstore3.swagger.io") { <p>For this example, enter <code>special-key</code>.</p> }<p class="hint">It is kept encrypted, and the AI never sees it.</p></div>
+    <partial name="_SignInFields" model="@(new SignInFields("", Model.Recipe, SignInFields.Is(Model.Kind)))" />
+    <p class="hint">The calls@(Model.HasSecret || Model.Kind.Length > 0 ? " and the login" : "") go to <code>@Model.Target?.Origin@Model.Target?.BasePath</code>. <a href="@Model.Base/apis">Not right?</a></p>
+    <button>@(Model.Live ? "Save" : "Next")</button>
+</form>
+}

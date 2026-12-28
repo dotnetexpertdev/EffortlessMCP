@@ -1,0 +1,25 @@
+@page "/o/{org}/{project}/{env}/settings"
+@model EffortlessMCP.Pages.Env.SettingsModel
+@{ ViewData["Title"] = "Settings"; ViewData["At"] = "settings"; var e = Model.Env; }
+<section class="card" id="rules"><h2>Safety</h2><p>Changes here work at once.@(e.Delivery == "private" ? " A private runtime does not know these rules, so switch them off to publish for one." : "")</p><form method="post" asp-page-handler="Rules">@Html.AntiForgeryToken()<input type="hidden" name="etag" value="@e.ETag">
+    <label for="approvals">When must the AI ask you first?</label><select id="approvals" name="approvals">@foreach (var (v, t) in new[] { ("writes", "Before it changes anything (safest)"), ("high-impact", "Only before something risky"), ("off", "Never") }) { <option value="@v" selected="@(e.Rules.Approvals == v)">@t</option> }</select><p class="hint">You see the exact request under <a href="@Model.Base/approvals">Approvals</a>. The AI waits up to 40 seconds and can ask again later.</p>
+    <label class="check"><input type="checkbox" name="maskPersonal" value="true" checked="@e.Rules.MaskPersonal"> Hide personal data from the AI</label><p class="hint">E-mail addresses, and fields such as a person's name, telephone, address, birthday and bank account.</p>
+    <details open="@(e.Rules.MaskFields is { Count: > 0 } || e.Rules.PerUser)"><summary>More</summary>
+    <label for="maskFields">More fields to hide</label><input id="maskFields" name="maskFields" value="@string.Join(", ", e.Rules.MaskFields ?? [])" placeholder="customer_reference, notes"><p class="hint">Hiding goes by the names of fields. It cannot recognise everything, for example a name inside a sentence or in a field with an unusual name. Check with a test call, and add the fields that are missing.</p>
+    <label class="check"><input type="checkbox" name="perUser" value="true" checked="@e.Rules.PerUser"> Each person signs in to the API with their own account</label><p class="hint">Shared keys then no longer work for tools that need a sign-in. Each person makes a key and signs in under <a href="@Model.Base/me">My login</a>.</p>
+    <label for="toolSearch">Give the AI a search instead of the whole list of tools</label><select id="toolSearch" name="toolSearch">@foreach (var (v, t) in new[] { ("auto", "When there are more than 40 (best)"), ("on", "Always"), ("off", "Never") }) { <option value="@v" selected="@(e.Rules.ToolSearch == v)">@t</option> }</select>
+    </details>
+    @if (Model.May(Act.SetPolicy)) { <button>Save</button> }</form></section>
+<section class="card" id="stop"><h2>Stop</h2><p>The AI then cannot use this API, from this moment.</p><form method="post" asp-page-handler="Stop">@Html.AntiForgeryToken()<input type="hidden" name="stop" value="@(e.Disabled ? "false" : "true")">@if (e.Disabled ? Model.May(Act.ReEnable) : Model.May(Act.EmergencyDisable)) { <button class="@(e.Disabled ? "" : "danger")">@(e.Disabled ? "Start again" : "Stop everything now")</button> }</form></section>
+<details open="@(Model.Problems.Count > 0)"><summary>For administrators</summary>
+<section class="card"><h2>Where @e.Name runs</h2><form method="post" asp-page-handler="Delivery">@Html.AntiForgeryToken()<input type="hidden" name="etag" value="@e.ETag">
+    <fieldset id="delivery"><legend class="sr">Where it runs</legend>
+    <label class="check"><input type="radio" name="delivery" value="hosted" checked="@(e.Delivery == "hosted")"> On the EffortlessMCP service. </label>
+    <label class="check"><input type="radio" name="delivery" value="private" checked="@(e.Delivery == "private")"> On your own computer or server. API credentials and call data stay there.</label></fieldset>
+    @if (Model.May(Act.ManageProjects)) { <button>Save</button> }</form></section>
+<section class="card"><h2>Automatic updates and sign-in</h2><form method="post" asp-page-handler="Policy">@Html.AntiForgeryToken()<input type="hidden" name="etag" value="@e.ETag">
+    <label class="check"><input type="checkbox" name="sync" value="true" checked="@e.SyncCompatible"> Publish compatible changes of the API without asking.</label><p class="hint">Removed operations are always withdrawn at once. New operations and other changes always wait for a person.</p>
+    <label class="check"><input type="checkbox" name="anonymous" value="true" checked="@e.Policy.AnonymousAccess"> Offer public reads at <code>?view=public</code> without sign-in.</label>
+    <label for="issuer">Sign-in service (optional)</label><p class="hint" id="ih">The issuer address of an OAuth or OpenID Connect service whose access tokens are accepted, for example https://login.example.com.</p><input id="issuer" name="issuer" value="@(Model.Issuer ?? e.Policy.Issuers.FirstOrDefault()?.Issuer)" aria-describedby="ih" type="url">
+    @if (Model.May(Act.SetPolicy)) { <button>Save</button> }<p class="hint">Sign-in settings take effect with the next release.</p></form></section>
+</details>

@@ -1,0 +1,33 @@
+@page "/o/{org}/{project}/{env}/tools"
+@model EffortlessMCP.Pages.Env.ToolsModel
+@{ ViewData["Title"] = "Tools"; ViewData["At"] = "tools"; var edit = Model.May(Act.EditDraft); string Link(string? after, bool rec = false, bool all = false) => $"?q={Uri.EscapeDataString(Model.Q ?? "")}&risk={Model.Risk}&state={Model.State}&warnings={(Model.Warnings ? "true" : "")}&after={after}{(rec ? "&pick=recommended" : "")}{(all ? "&pick=all" : "")}"; }
+@if (Model.List.All == 0) { <p>There are no tools yet. <a href="@Model.Base/apis">Add an API</a> first.</p> }
+else
+{
+<p>Each line is one thing that your API can do. The AI can use only what you allow here, and only after you <a href="@Model.Base/publish">publish</a>.</p>
+<form method="get" class="filter">
+    <div><label for="q">Search</label><input id="q" name="q" value="@Model.Q" type="search"></div>
+    <div><label for="risk">What it does</label><select id="risk" name="risk"><option value="">Any</option>@foreach (var r in Risk.All) { <option value="@r" selected="@(Model.Risk == r)">@Words.Of(r)</option> }</select></div>
+    <div><label for="state">Allowed?</label><select id="state" name="state"><option value="">Any</option>@foreach (var s in new[] { "Discovered", "Approved", "Waiting", "Quarantined", "Disabled" }) { <option value="@s" selected="@(Model.State == s)">@Words.State(s)</option> }</select></div>
+    <label class="check"><input type="checkbox" name="warnings" value="true" checked="@Model.Warnings"> With warnings</label>
+    <button class="second">Filter</button>
+</form>
+<form method="post" id="pick" data-pick="@Model.Env.Id">@Html.AntiForgeryToken()
+<p class="row"><span role="status"><strong data-total>@Model.List.Total</strong> of @Model.List.All tools shown. <strong data-count>@Model.Picked.Count</strong> selected.</span>
+    @if (edit) { <a href="@Link(null, rec: true)">Select all that only read</a> <a href="@Link(null, all: true)">Select all that match</a> <a href="@Link(null)" data-clear>Clear</a> }</p>
+@if (Model.PickNote is { } note) { <p class="notice" role="status">@note</p> }
+<div class="scroll" tabindex="0" role="region" aria-label="Tools"><table><thead><tr>@if (edit) { <th scope="col"><span class="sr">Select</span></th> }<th scope="col">Tool</th><th scope="col">Request</th><th scope="col">What it does</th><th scope="col">State</th></tr></thead><tbody>
+@foreach (var t in Model.List.Tools)
+{
+    <tr>
+    @if (edit) { <td>@if (!t.OneByOne && t.State != "Disabled" && (t.State != "Approved" || t.Pending is not null)) { <input type="checkbox" name="pick" value="@t.Id|@t.Fingerprint" aria-label="Select @t.Name" checked="@Model.Picked.ContainsKey(t.Id)"> }</td> }
+    <td><a href="@Model.Base/tools/@t.Id">@t.Title</a><br><code>@t.Name</code></td><td><code>@t.OperationKey</code></td>
+    <td><span class="tag @Words.Colour(t.Risk)">@Words.Of(t.Risk)</span></td>
+    <td>@Words.State(t.State)@if (t.Pending is not null) { <br><span class="tag warn">@(t.IsNew ? "New" : "Change waiting")</span> }@if (t.Suspicious.Count > 0) { <br><span class="tag bad">Odd text: check it</span> }@if (t.OneByOne && t.State != "Approved") { <br><span class="quiet">Open it to allow it</span> }</td></tr>
+}
+</tbody></table></div>
+@foreach (var (id, f) in Model.Picked.Where(p => !Model.List.Tools.Any(t => t.Id == p.Key))) { <input type="hidden" name="pick" value="@id|@f"> }
+@if (edit) { <p class="row"><button>Allow selected</button></p> }
+</form>
+@if (Model.List.Next is { } n) { <p><a href="@Link(n)">Next 50</a></p> }
+}

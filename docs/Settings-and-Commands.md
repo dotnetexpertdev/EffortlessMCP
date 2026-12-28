@@ -1,15 +1,15 @@
 # Settings and commands
 
-This page covers what is easy to get wrong. `mcponce --help` lists every command. An option such as `--allow-host` can also be given as an environment variable: `MCPONCE_ALLOW_HOST`.
+This page covers what is easy to get wrong. `effortlessmcp --help` lists every command. An option such as `--allow-host` can also be given as an environment variable: `EFFORTLESSMCP_ALLOW_HOST`.
 
 ## One command
 
-`mcponce start` prepares the keys, the database and the tables, and starts the program.
+`effortlessmcp start` prepares the keys, the database and the tables, and starts the program.
 
 | Option | Meaning |
 |---|---|
 | `--local-api <port>` | Allow an API on this computer before anyone enters its link. Rarely needed: entering the link on the first page allows it. Can be repeated |
-| `--port <number>` | The port of MCPOnce, normally 7400 |
+| `--port <number>` | The port of EffortlessMCP, normally 7400 |
 | `--data <folder>` | Where everything is kept |
 | `--database <connection>` | Use this PostgreSQL 18 server in place of the one in the download. The role must be allowed to create roles |
 | `--public-url <https address>` | Run as a server for a team, with accounts. See [Team server](Team-Server.md) |
@@ -27,7 +27,7 @@ On the page *Settings* of each environment. They apply at once and do not need a
 
 ## Signing in to an API whose tokens end
 
-Under *Logins and keys*: a user name and password that are sent as JSON, OAuth client credentials, or an OAuth refresh token. MCPOnce tries it once before it saves anything, and renews the token shortly before it ends. If the API refuses a token early, that call fails, and the next one signs in again. The failed call is not repeated by itself.
+Under *Logins and keys*: a user name and password that are sent as JSON, OAuth client credentials, or an OAuth refresh token. EffortlessMCP tries it once before it saves anything, and renews the token shortly before it ends. If the API refuses a token early, that call fails, and the next one signs in again. The failed call is not repeated by itself.
 
 ## Test questions with Claude
 
@@ -41,13 +41,13 @@ Kept for 90 days: time, tool, caller, who allowed it, result, status, duration a
 
 | Command | What it does |
 |---|---|
-| `mcponce install --management <address>` | Installs the service. Run it again to repair it, or to change an option |
-| `mcponce status` | Shows what is active, what waits and which credentials are missing |
-| `mcponce doctor` | Says what is wrong. It changes nothing |
-| `mcponce project accept` | Shows what a new configuration asks for, and accepts it on this computer |
-| `mcponce credential set <name>` | Asks for the secret of an API. It stays on this computer |
-| `mcponce credential test <name> --tool <read tool>` | Tries the stored secret with one tool that only reads |
-| `mcponce config import <file>` | Takes a configuration from a file, for a computer without a connection |
+| `effortlessmcp install --management <address>` | Installs the service. Run it again to repair it, or to change an option |
+| `effortlessmcp status` | Shows what is active, what waits and which credentials are missing |
+| `effortlessmcp doctor` | Says what is wrong. It changes nothing |
+| `effortlessmcp project accept` | Shows what a new configuration asks for, and accepts it on this computer |
+| `effortlessmcp credential set <name>` | Asks for the secret of an API. It stays on this computer |
+| `effortlessmcp credential test <name> --tool <read tool>` | Tries the stored secret with one tool that only reads |
+| `effortlessmcp config import <file>` | Takes a configuration from a file, for a computer without a connection |
 
 **Repairing or changing the service.** All options are checked before the running service is touched. If the service does not start with new options, the earlier ones are put back.
 
@@ -73,4 +73,4 @@ access without sign-in
 
 **How often APIs are checked.** Each API description is checked about once a minute. After a failure the time doubles, up to 15 minutes. The checks of one customer run one after the other and do not hold up those of others.
 
-**What happens after a failed call.** MCPOnce sends each call to your API once. It does not repeat a failed call by itself, also not a GET, because some APIs change data on a GET. If you know that a tool only reads, that repeating it has no further effect, or that your API recognises repeats by a key, you can say so on the page of the tool under *If a call fails part way*. You need the right to decide on risk, and you give a reason. The tool is then sent up to three times within its time limit. Publish afterwards. The setting ends when the operation, the API address or the risk class changes.
+**What happens after a failed call.** EffortlessMCP sends each call to your API once. It does not repeat a failed call by itself, also not a GET, because some APIs change data on a GET. If you know that a tool only reads, that repeating it has no further effect, or that your API recognises repeats by a key, you can say so on the page of the tool under *If a call fails part way*. You need the right to decide on risk, and you give a reason. The tool is then sent up to three times within its time limit. Publish afterwards. The setting ends when the operation, the API address or the risk class changes.

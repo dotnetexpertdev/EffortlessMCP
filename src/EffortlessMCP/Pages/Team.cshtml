@@ -1,0 +1,21 @@
+@page "/o/{org}/team"
+@model TeamModel
+@{ ViewData["Title"] = "Team"; var manage = Permissions.Allows(Model.Actor.Role, Act.ManageTeam, ""); }
+@if (Model.Link is { } link) { <div class="card secretbox" role="status" tabindex="-1" data-focus><p><strong>Send this link to @Model.For yourself. EffortlessMCP sends no e-mail.</strong></p><p><code data-secret>@link</code></p><p class="hint">It works once, for 7 days. A person without an account chooses a password with it, so give it only to them.</p></div> }
+<section class="card"><h2>People</h2><div class="scroll" tabindex="0" role="region" aria-label="People"><table><thead><tr><th scope="col">Person</th><th scope="col">Role</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>
+@foreach (var m in Model.Members)
+{
+    <tr><td>@m.UserId @if (m.UserId == Model.UserId) { <span class="tag">you</span> } @if (!m.HasAccount) { <span class="tag warn">has not joined yet</span> }</td>
+    <td>@if (manage && m.HasAccount && (m.Role != "Owner" || Model.Actor.Role == "Owner")) { <form method="post" asp-page-handler="Role" class="row">@Html.AntiForgeryToken()<input type="hidden" name="user" value="@m.UserId"><select name="role" aria-label="Role of @m.UserId">@foreach (var r in Permissions.Roles.Where(r => r != "Owner" || Model.Actor.Role == "Owner")) { <option selected="@(r == m.Role)">@r</option> }</select><button class="second">Change</button></form> } else { @m.Role }</td>
+    <td>@if (manage) { <div class="row">@if (!m.HasAccount && (m.Role != "Owner" || Model.Actor.Role == "Owner")) { <form method="post" asp-page-handler="Again">@Html.AntiForgeryToken()<input type="hidden" name="user" value="@m.UserId"><button class="second">New link</button></form> }@if (m.Role != "Owner" || Model.Actor.Role == "Owner") { <form method="post" asp-page-handler="Remove">@Html.AntiForgeryToken()<input type="hidden" name="user" value="@m.UserId"><button class="danger">Remove<span class="sr"> @m.UserId</span></button></form> }</div> }</td></tr>
+}
+</tbody></table></div><p class="hint">A new role or a removal ends the personal access keys of that person at once. Shared keys keep working: revoke them under Access if the person knows them.</p></section>
+@if (Model.Local) { <p class="card">EffortlessMCP runs for one person on this computer. For a team, run it on a server with <code>effortlessmcp start --public-url https://...</code></p> }
+else if (manage)
+{
+<section class="card"><h2>Add a person</h2><form method="post" asp-page-handler="Add" class="narrow">@Html.AntiForgeryToken()
+    <label for="email">E-mail address</label><input id="email" name="email" type="email" maxlength="200" value="@Model.Email" required>
+    <label for="role">Role</label><select id="role" name="role">@foreach (var r in Permissions.Roles.Where(r => r != "Owner" || Model.Actor.Role == "Owner")) { <option selected="@(r == "Developer")">@r</option> }</select>
+    <button>Add</button></form>
+    <dl class="facts"><div><dt>Owner, Admin</dt><dd>Everything, also people and credentials</dd></div><div><dt>Security reviewer</dt><dd>Decides about risk and approves calls</dd></div><div><dt>Developer</dt><dd>Prepares tools. Approves calls outside Production</dd></div><div><dt>Operator</dt><dd>Runs it, stops it, approves calls</dd></div><div><dt>Viewer</dt><dd>Looks, and may use read tools with a personal key</dd></div></dl></section>
+}

@@ -7,8 +7,8 @@ $null = New-Item -ItemType Directory -Force $Out; $Out = (Resolve-Path $Out).Pat
 if (-not $PostgresZip) { $PostgresZip = Join-Path $Out 'postgresql.zip'; if (-not (Test-Path $PostgresZip)) { Write-Host 'Downloading PostgreSQL (335 MB)...'; Invoke-WebRequest $url -OutFile $PostgresZip -UseBasicParsing } }
 if ((Get-FileHash $PostgresZip -Algorithm SHA256).Hash -ne $sha) { throw 'The PostgreSQL file is not the expected one.' }
 [xml]$props = Get-Content "$root\Directory.Build.props"; $version = ($props.Project.PropertyGroup.Version | Where-Object { $_ }) | Select-Object -First 1
-$name = "mcponce-$version-win-x64"; $folder = Join-Path $Out $name; if (Test-Path $folder) { throw "The folder $folder exists already. Remove it first." }
-dotnet publish "$root\src\MCPOnce" -c Release -r win-x64 -p:PublishSingleFile=true -p:RestoreLockedMode=true --artifacts-path "$Out\build" -o $folder -v q --nologo; if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
+$name = "effortlessmcp-$version-win-x64"; $folder = Join-Path $Out $name; if (Test-Path $folder) { throw "The folder $folder exists already. Remove it first." }
+dotnet publish "$root\src\EffortlessMCP" -c Release -r win-x64 -p:PublishSingleFile=true -p:RestoreLockedMode=true --artifacts-path "$Out\build" -o $folder -v q --nologo; if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
 
 # Only what the server needs: no pgAdmin, no installer, no documentation, no client tools.
 Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip = [IO.Compression.ZipFile]::OpenRead($PostgresZip)
@@ -22,7 +22,7 @@ try {
     }
 } finally { $zip.Dispose() }
 Copy-Item "$root\LICENSE", "$root\NOTICE", "$root\README.md" $folder
-[IO.File]::WriteAllText("$folder\Start MCPOnce.cmd", "@echo off`r`n`"%~dp0mcponce.exe`" start %*`r`nif errorlevel 1 pause`r`n")
+[IO.File]::WriteAllText("$folder\Start EffortlessMCP.cmd", "@echo off`r`n`"%~dp0effortlessmcp.exe`" start %*`r`nif errorlevel 1 pause`r`n")
 $file = "$folder.zip"; if (Test-Path $file) { Remove-Item $file }; [IO.Compression.ZipFile]::CreateFromDirectory($folder, $file, 'Optimal', $true)
 $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant(); [IO.File]::WriteAllText("$file.sha256", "$hash  $name.zip`n")
 Write-Host "$file ($([math]::Round((Get-Item $file).Length / 1MB)) MB)`nSHA-256 $hash"

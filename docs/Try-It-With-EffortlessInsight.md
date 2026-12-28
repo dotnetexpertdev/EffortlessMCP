@@ -1,4 +1,4 @@
-# Try MCPOnce with one API: EffortlessInsight
+# Try EffortlessMCP with one API: EffortlessInsight
 
 About 10 minutes. Everything stays on your computer.
 
@@ -7,8 +7,8 @@ About 10 minutes. Everything stays on your computer.
 ```
 You ask a question in Claude Code
    -> Claude picks a tool, for example notices_get_all_get
-      -> MCPOnce checks the access key, the tool and the inputs
-         -> MCPOnce calls your API with your API token
+      -> EffortlessMCP checks the access key, the tool and the inputs
+         -> EffortlessMCP calls your API with your API token
       <- your API answers
    <- Claude reads the answer and replies to you
 ```
@@ -30,15 +30,15 @@ Check: http://localhost:59111/swagger opens in the browser.
 
 ## Step 2. Have a login ready
 
-You need the e-mail address and password of an account in your API, best one made for this. MCPOnce signs in with it and renews the token by itself, so you no longer copy a token every 15 minutes. An account with two-step sign-in does not work for this.
+You need the e-mail address and password of an account in your API, best one made for this. EffortlessMCP signs in with it and renews the token by itself, so you no longer copy a token every 15 minutes. An account with two-step sign-in does not work for this.
 
-## Step 3. Start MCPOnce
+## Step 3. Start EffortlessMCP
 
-Double-click `C:\Work\MCPOnce\start.cmd`. The browser opens, signed in. Keep the window open.
+Double-click `C:\Work\EffortlessMCP\start.cmd`. The browser opens, signed in. Keep the window open.
 
 ## Step 4. Paste the link
 
-Paste `http://localhost:59111/swagger`, tick the permission box and choose **Next**. MCPOnce finds the rest.
+Paste `http://localhost:59111/swagger`, tick the permission box and choose **Next**. EffortlessMCP finds the rest.
 
 If it asks whether the address of the API is right, it should be `http://127.0.0.1:59111`. Choose **Next** again.
 
@@ -50,7 +50,7 @@ Your API can do about 469 things. Write `list notices` and choose **Find and tic
 - `notices_get_by_id_get`: one notice
 - `notices_get_statistics_get`: numbers about notices
 
-Under **Does the API need a login?** choose **Yes, an e-mail or user name and a password**, and enter them. The sign-in address should be `http://127.0.0.1:59111/api/v1/auth/login`. MCPOnce signs in once to check it, and saves nothing if that fails.
+Under **Does the API need a login?** choose **Yes, an e-mail or user name and a password**, and enter them. The sign-in address should be `http://127.0.0.1:59111/api/v1/auth/login`. EffortlessMCP signs in once to check it, and saves nothing if that fails.
 
 Choose **Next**.
 
@@ -72,7 +72,7 @@ Start `claude` in the same folder and ask:
 - "How many notices do I have, by status?"
 - "Show me the details of the first notice."
 
-Claude shows which tool it wants to use and asks you first. In MCPOnce, the page **Activity** shows each call.
+Claude shows which tool it wants to use and asks you first. In EffortlessMCP, the page **Activity** shows each call.
 
 **What the AI reads:** answers go to Claude. Use test data, not real customers' notices.
 
@@ -80,9 +80,9 @@ Claude shows which tool it wants to use and asks you first. In MCPOnce, the page
 
 | What you see | What to do |
 |---|---|
-| "MCPOnce could not sign in to the API" | The password was changed, or the account uses two-step sign-in. Open the API from http://127.0.0.1:7400, choose **Change what it may do**, enter the login again and save. Your ticks and Claude's connection stay |
+| "EffortlessMCP could not sign in to the API" | The password was changed, or the account uses two-step sign-in. Open the API from http://127.0.0.1:7400, choose **Change what it may do**, enter the login again and save. Your ticks and Claude's connection stay |
 | No description found | Your API is not running. Open the Swagger page first |
-| Claude does not show the tools | Run `claude mcp list` in the same folder, and check that the MCPOnce window is open |
+| Claude does not show the tools | Run `claude mcp list` in the same folder, and check that the EffortlessMCP window is open |
 | "Docker could not do" | Start Docker Desktop |
 
 ## Your next API
