@@ -24,6 +24,8 @@
   </Target>
   <ItemGroup>
     <Content Remove="wwwroot/**;**/*.json" />
+    <!-- Settings for work on the source code. They go beside the built program, and never into a download or an image. -->
+    <None Include="appsettings*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
     <EmbeddedResource Include="wwwroot/**" />
     <EmbeddedResource Include="Migrations/*.sql" LogicalName="migrations/%(Filename)%(Extension)" />
     <EmbeddedResource Include="$(TrustRootFile)" LogicalName="trust-root.pub" Condition="'$(TrustRootFile)' != ''" />

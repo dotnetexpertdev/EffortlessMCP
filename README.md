@@ -32,13 +32,21 @@ People then have their own accounts and roles, and it runs behind https. See [Te
 
 ## Start from the source code
 
-You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (10.0.401 or later) and [Docker Desktop](https://www.docker.com/products/docker-desktop/) for the database.
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (10.0.401 or later) and a PostgreSQL 18 server, or [Docker Desktop](https://www.docker.com/products/docker-desktop/) to run one.
 
 ```
 git clone https://github.com/dotnetexpertdev/EffortlessMCP.git
 cd EffortlessMCP
 .\start.cmd
 ```
+
+The database is the PostgreSQL 18 server that you name in `src/EffortlessMCP/appsettings.Development.json`, with a role that may create roles:
+
+```json
+{ "ConnectionStrings": { "Database": "Host=127.0.0.1;Port=5432;Username=postgres;Password=...;Database=postgres" } }
+```
+
+Git ignores that file, because it holds a password. Without a server of your own, `.\start.ps1 -Docker` starts one in Docker Desktop. In VS Code, F5 starts the program under the debugger.
 
 To make the Windows download yourself: `powershell -ExecutionPolicy Bypass -File deploy\pack.ps1`.
 

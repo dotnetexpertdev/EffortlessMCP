@@ -26,7 +26,17 @@ public sealed class Options
     }
 
     public string? this[string name] => _values.TryGetValue(name, out var v) ? v[^1] : Setting(name);
-    public static string? Setting(string name) => Environment.GetEnvironmentVariable("EFFORTLESSMCP_" + name.Replace('-', '_').ToUpperInvariant()) is { Length: > 0 } v ? v : null;
+    /// <summary>appsettings.json and appsettings.{environment}.json beside the program. Both may be missing.</summary>
+    private static readonly Lazy<IConfiguration> Stored = new(() =>
+    {
+        var environment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") ?? "Production";
+        return new ConfigurationBuilder().SetBasePath(AppContext.BaseDirectory).AddJsonFile("appsettings.json", optional: true).AddJsonFile($"appsettings.{environment}.json", optional: true).Build();
+    });
+
+    /// <summary>An environment variable comes first. Then the settings file: the database is ConnectionStrings:Database, everything else is in the section EffortlessMCP under the name of its option.</summary>
+    public static string? Setting(string name) =>
+        Environment.GetEnvironmentVariable("EFFORTLESSMCP_" + name.Replace('-', '_').ToUpperInvariant()) is { Length: > 0 } v ? v
+        : (name == "database" ? Stored.Value.GetConnectionString("Database") : Stored.Value["EffortlessMCP:" + name]) is { Length: > 0 } f ? f : null;
     public void Set(string name, string value) => _values[name] = [value];
     public void Add(string name, string value) => _values[name] = [.. All(name), value];
     public bool Has(string name) => this[name] is not null;
