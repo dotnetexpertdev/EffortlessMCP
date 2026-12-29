@@ -1,5 +1,8 @@
 <Solution>
   <Folder Name="/src/">
-    <Project Path="src/EffortlessMCP/EffortlessMCP.csproj" />
+    <Project Path="src/EffortlessMCP.AspNetCore/EffortlessMCP.AspNetCore.csproj" />
+  </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/SampleApi/SampleApi.csproj" />
   </Folder>
 </Solution>

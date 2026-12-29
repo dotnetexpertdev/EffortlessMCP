@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Directory.Build.props names one framework. This package is built for each framework that its users have. -->
+    <TargetFramework />
+    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+    <RootNamespace>EffortlessMCP.AspNetCore</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <PackageId>EffortlessMCP.AspNetCore</PackageId>
+    <Description>Adds an MCP endpoint to an ASP.NET Core application. The tools are the application's own API endpoints, found the same way Swagger finds them, and each call runs through the application's own sign-in and validation.</Description>
+    <Authors>The EffortlessMCP authors</Authors>
+    <PackageProjectUrl>https://github.com/dotnetexpertdev/EffortlessMCP</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/dotnetexpertdev/EffortlessMCP</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageTags>mcp;aspnetcore;ai;agents;openapi</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <!-- Its version depends on the framework: see Directory.Packages.props. -->
+    <PackageReference Include="ModelContextProtocol.AspNetCore" />
+  </ItemGroup>
+</Project>

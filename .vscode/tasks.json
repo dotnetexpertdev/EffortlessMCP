@@ -2,10 +2,10 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "build",
+      "label": "build sample",
       "type": "process",
       "command": "dotnet",
-      "args": ["build", "${workspaceFolder}/src/EffortlessMCP", "--nologo", "-v", "q"],
+      "args": ["build", "${workspaceFolder}/samples/SampleApi", "--nologo", "-v", "q"],
       "problemMatcher": "$msCompile",
       "group": { "kind": "build", "isDefault": true },
       "presentation": { "reveal": "silent", "clear": true }

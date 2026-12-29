@@ -1,9 +1,0 @@
-{
-  "profiles": {
-    "EffortlessMCP": {
-      "commandName": "Project",
-      "commandLineArgs": "start",
-      "environmentVariables": { "ASPNETCORE_ENVIRONMENT": "Development" }
-    }
-  }
-}

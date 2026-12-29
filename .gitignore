@@ -56,8 +56,5 @@ CodeCoverage/
 TestResult.xml
 nunit-*.xml
 
-# Settings of one developer, with the password of the database
+# Settings of one developer
 appsettings.Development.json
-
-# Settings of a team server
-deploy/.env

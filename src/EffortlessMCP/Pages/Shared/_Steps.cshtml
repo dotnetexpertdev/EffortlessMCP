@@ -1,2 +1,0 @@
-@model int
-<ol class="track" aria-label="Steps">@foreach (var (n, t) in new[] { (1, "Your API"), (2, "What the AI may do"), (3, "Connect your AI") }) { <li class="@(n < Model ? "done" : "")" aria-current="@(n == Model ? "step" : null)"><span>@(n < Model ? "✓" : n.ToString())</span> @t</li> }</ol>

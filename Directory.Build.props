@@ -12,8 +12,6 @@
     <NuGetAuditLevel>high</NuGetAuditLevel>
     <Deterministic>true</Deterministic>
     <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
-    <!-- A style rule that comes with Corvus.Text.Json, about its own element type. It has nothing to say about safety. -->
-    <NoWarn>$(NoWarn);CTJ001</NoWarn>
     <Version>0.1.0</Version>
     <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
   </PropertyGroup>

@@ -2,6 +2,3 @@ EffortlessMCP
 Copyright 2026 the EffortlessMCP authors
 
 Licensed under the Apache License, Version 2.0. See the file LICENSE.
-
-The Windows download also contains PostgreSQL, which has its own licence. See pgsql/legalnotice.html in the download.
-PostgreSQL for Windows is packaged by EnterpriseDB and includes OpenSSL, ICU, libxml2, zlib, LZ4, Zstandard and other libraries under their own licences.

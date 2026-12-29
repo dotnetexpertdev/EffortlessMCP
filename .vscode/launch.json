@@ -2,27 +2,18 @@
   "version": "0.2.0",
   "configurations": [
     {
-      // F5: builds, then starts the program under the debugger. The database is in src/EffortlessMCP/appsettings.Development.json.
-      "name": "Launch EffortlessMCP",
+      // F5: the sample API with EffortlessMCP.AspNetCore inside it. Its MCP endpoint is http://127.0.0.1:5088/mcp.
+      "name": "Launch SampleApi",
       "type": "coreclr",
       "request": "launch",
-      "preLaunchTask": "build",
-      "program": "${workspaceFolder}/src/EffortlessMCP/bin/Debug/net10.0/effortlessmcp.dll",
-      "args": ["start", "--data", "${env:LOCALAPPDATA}/EffortlessMCP"],
-      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "build sample",
+      "program": "${workspaceFolder}/samples/SampleApi/bin/Debug/net10.0/SampleApi.dll",
+      "args": ["--urls", "http://127.0.0.1:5088"],
+      "cwd": "${workspaceFolder}/samples/SampleApi",
       "env": { "ASPNETCORE_ENVIRONMENT": "Development" },
       // The build writes source paths as /_/..., so that builds are the same on every computer.
       "sourceFileMap": { "/_/": "${workspaceFolder}/" },
-      "console": "integratedTerminal",
-      "stopAtEntry": false
-    },
-    {
-      // For a program that start.cmd started.
-      "name": "Attach to EffortlessMCP",
-      "type": "coreclr",
-      "request": "attach",
-      "processName": "effortlessmcp.exe",
-      "sourceFileMap": { "/_/": "${workspaceFolder}/" }
+      "console": "integratedTerminal"
     }
   ]
 }
