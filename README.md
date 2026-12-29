@@ -20,7 +20,11 @@ Start the application on your computer and open `/mcp/tools` in the browser. Tic
 
 The short guide is on the [package's page](src/EffortlessMCP.AspNetCore/README.md). The full guide, with how it works inside, is [here](docs/How-It-Works.md).
 
-The package is not on NuGet yet. Until then, refer to the project: `<ProjectReference Include="...\src\EffortlessMCP.AspNetCore\EffortlessMCP.AspNetCore.csproj" />`, or make the package yourself with `dotnet pack src\EffortlessMCP.AspNetCore -o artifacts\packages`.
+The package is on NuGet: [EffortlessMCP.AspNetCore](https://www.nuget.org/packages/EffortlessMCP.AspNetCore).
+
+```
+dotnet add package EffortlessMCP.AspNetCore
+```
 
 ## Try it with the sample
 

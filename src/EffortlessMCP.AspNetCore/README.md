@@ -68,6 +68,12 @@ None are needed. In `appsettings.json` under `"EffortlessMcp"`:
 | `ToolsPage` | `false`: no page for choosing the tools |
 | `ToolsFile` | The name of the file that holds the choice, normally `mcp-tools.json` |
 
+## Documentation
+
+The full guide, with what MCP is and how the package works inside: https://github.com/dotnetexpertdev/EffortlessMCP/blob/main/docs/How-It-Works.md
+
+Source code and questions: https://github.com/dotnetexpertdev/EffortlessMCP
+
 ## Not yet
 
 Endpoints that take a form or a file, XML comments as descriptions, OAuth sign-in for ChatGPT and Microsoft 365 Copilot, approval by a person, and a record of calls.

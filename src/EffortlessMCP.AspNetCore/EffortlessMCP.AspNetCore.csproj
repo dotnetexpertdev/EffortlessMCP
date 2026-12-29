@@ -7,12 +7,15 @@
     <IsPackable>true</IsPackable>
     <PackageId>EffortlessMCP.AspNetCore</PackageId>
     <Description>Adds an MCP endpoint to an ASP.NET Core application. The tools are the application's own API endpoints, found the same way Swagger finds them, and each call runs through the application's own sign-in and validation.</Description>
-    <Authors>The EffortlessMCP authors</Authors>
+    <Title>EffortlessMCP for ASP.NET Core</Title>
+    <Authors>Mohd Rafi</Authors>
+    <Copyright>Copyright (c) Mohd Rafi</Copyright>
+    <PackageReleaseNotes>First version. Adds an MCP endpoint with two lines, a page to tick the endpoints that become tools, and marks ([McpTool], [McpIgnore]) to choose them in the code.</PackageReleaseNotes>
     <PackageProjectUrl>https://github.com/dotnetexpertdev/EffortlessMCP</PackageProjectUrl>
     <RepositoryUrl>https://github.com/dotnetexpertdev/EffortlessMCP</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
-    <PackageTags>mcp;aspnetcore;ai;agents;openapi</PackageTags>
+    <PackageTags>mcp;model-context-protocol;aspnetcore;webapi;minimal-api;ai;agents;llm;tools</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>
