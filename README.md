@@ -1,4 +1,4 @@
-# EffortlessMCP
+﻿# EffortlessMCP
 
 Adds an MCP endpoint to an ASP.NET Core application, so that Claude Code, Cursor, VS Code and other AI applications can use its API. You add two lines. The tools are the application's own endpoints, found the way Swagger finds them, and the endpoint runs inside the application: no separate server, no database, no OpenAPI document.
 
@@ -16,7 +16,7 @@ builder.Services.AddEffortlessMcp();   // before builder.Build()
 app.MapEffortlessMcp();                // after the other Map... calls
 ```
 
-Without settings, every endpoint that reads (GET) becomes a tool, and none that changes data. Settings, names and descriptions, and how to connect an AI application are in the [package's page](src/EffortlessMCP.AspNetCore/README.md). The full guide, with how it works inside, is [How to use it and how it works](docs/How-It-Works.md).
+Without settings, every endpoint that reads (GET) becomes a tool, and none that changes data. Settings, names and descriptions, and how to connect an AI application are in the [package's page](src/EffortlessMCP.AspNetCore/README.md). The full guide is [here](docs/How-It-Works.md).
 
 The package is not on NuGet yet. Until then, refer to the project: `<ProjectReference Include="...\src\EffortlessMCP.AspNetCore\EffortlessMCP.AspNetCore.csproj" />`, or make the package yourself with `dotnet pack src\EffortlessMCP.AspNetCore -o artifacts\packages`.
 
