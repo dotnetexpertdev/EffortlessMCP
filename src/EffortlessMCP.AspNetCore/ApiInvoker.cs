@@ -1,7 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,78 +7,228 @@ using Microsoft.Extensions.Options;
 
 namespace EffortlessMCP.AspNetCore;
 
-/// <summary>The application's own request pipeline, from its first middleware on.</summary>
-internal sealed class AppPipeline { public RequestDelegate? Next { get; set; } }
-
-/// <summary>Runs before everything that the application adds, and keeps a reference to what follows.</summary>
-internal sealed class PipelineFilter(AppPipeline pipeline) : IStartupFilter
-{
-    public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app => { app.Use(rest => { pipeline.Next = rest; return rest; }); next(app); };
-}
-
-internal sealed record ApiAnswer(int Status, string Text);
-
 /// <summary>
 /// Calls an API endpoint of this application without leaving the process. The request goes through the application's whole pipeline,
 /// so its sign-in, permissions, validation and limits apply exactly as for a request from outside.
 /// </summary>
-internal sealed class ApiInvoker(AppPipeline pipeline, IServiceScopeFactory scopes, IOptions<EffortlessMcpOptions> options, IHttpContextAccessor accessor)
+internal sealed class ApiInvoker(
+    AppPipeline pipeline,
+    IServiceScopeFactory scopes,
+    IOptions<EffortlessMcpOptions> options,
+    IHttpContextAccessor currentRequest)
 {
-    private sealed class HasBody(bool has) : IHttpRequestBodyDetectionFeature { public bool CanHaveBody => has; }
-
+    /// <param name="tool">The tool that the AI called.</param>
+    /// <param name="arguments">The inputs that the AI gave.</param>
     /// <param name="caller">The request of the AI application. Its sign-in headers are passed on.</param>
-    public async Task<ApiAnswer> InvokeAsync(ApiTool tool, IReadOnlyDictionary<string, JsonElement> arguments, HttpContext caller, CancellationToken ct)
+    public async Task<ApiAnswer> InvokeAsync(ApiTool tool, IReadOnlyDictionary<string, JsonElement> arguments, HttpContext caller, CancellationToken cancellation)
     {
-        var next = pipeline.Next ?? throw new InvalidOperationException("EffortlessMCP could not find the application's request pipeline. Call AddEffortlessMcp() before the application is built.");
-        string? missing = null;
-        var path = ToolCatalogue.RouteParameter().Replace(tool.Route, m =>
-        {
-            var name = m.Groups["name"].Value; var optional = m.Value.Contains('?', StringComparison.Ordinal);
-            if (Find(arguments, name) is { } v) return Uri.EscapeDataString(Text(v));
-            if (!optional) missing ??= name;
-            return "";
-        });
-        if (missing is not null) return new(400, $"The value '{missing}' is needed.");
-        if (path.Length > 1) path = path.TrimEnd('/');
+        var application = pipeline.Run
+            ?? throw new InvalidOperationException("EffortlessMCP could not find the application's request pipeline. Call AddEffortlessMcp() before the application is built.");
 
-        var query = QueryString.Empty; var headers = new List<KeyValuePair<string, string>>();
-        foreach (var p in tool.Parameters)
+        // 1. The address: /api/orders/{id} becomes /api/orders/7.
+        var path = RouteTemplate.Fill(tool.Route, name => TextOf(arguments, name), out var missing);
+        if (missing is not null)
         {
-            if (p.Place == ParameterPlace.Path || Find(arguments, p.Name) is not { } v) continue;
-            if (p.Place == ParameterPlace.Header) headers.Add(new(p.Name, Text(v)));
-            else if (v.ValueKind == JsonValueKind.Array) foreach (var item in v.EnumerateArray()) query = query.Add(p.Name, Text(item));
-            else query = query.Add(p.Name, Text(v));
+            return new ApiAnswer(StatusCodes.Status400BadRequest, $"The value '{missing}' is needed.");
         }
-        var body = tool.BodyKey is not null && Find(arguments, tool.BodyKey) is { } b ? Encoding.UTF8.GetBytes(b.GetRawText()) : [];
 
+        // 2. A new request, with its own services, as every request of the application has.
         await using var scope = scopes.CreateAsyncScope();
-        var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider, RequestAborted = ct };
-        var request = context.Request; request.Method = tool.Method; request.Scheme = caller.Request.Scheme; request.Host = caller.Request.Host; request.PathBase = caller.Request.PathBase; request.Path = path; request.QueryString = query; request.Protocol = caller.Request.Protocol;
+        var context = new DefaultHttpContext
+        {
+            RequestServices = scope.ServiceProvider,
+            RequestAborted = cancellation,
+        };
+
+        var request = context.Request;
+        request.Method = tool.Method;
+        request.Path = path;
+        request.QueryString = QueryOf(tool, arguments);
         request.Headers.Accept = "application/json";
-        foreach (var name in options.Value.ForwardHeaders) if (caller.Request.Headers.TryGetValue(name, out var value)) request.Headers[name] = value;
-        foreach (var (name, value) in headers) request.Headers[name] = value;
-        context.Connection.RemoteIpAddress = caller.Connection.RemoteIpAddress; context.Connection.RemotePort = caller.Connection.RemotePort; context.Connection.LocalIpAddress = caller.Connection.LocalIpAddress; context.Connection.LocalPort = caller.Connection.LocalPort;
-        using var sent = new MemoryStream(body); using var received = new MemoryStream();
-        request.Body = sent; context.Features.Set<IHttpRequestBodyDetectionFeature>(new HasBody(body.Length > 0));
-        if (body.Length > 0) { request.ContentType = "application/json"; request.ContentLength = body.Length; }
-        context.Response.Body = received;
 
-        // Code that asks for "the current request" must get the API request, not the MCP request around it.
-        var outer = accessor.HttpContext; accessor.HttpContext = context;
-        try { await next(context); await context.Response.CompleteAsync(); }
-        finally { accessor.HttpContext = outer; }
+        // 3. The request looks as if it came from the caller: same host, same address, same sign-in.
+        CopyAddress(caller, context);
+        CopySignIn(caller, request);
+        AddHeaderInputs(tool, arguments, request);
 
-        var text = Encoding.UTF8.GetString(received.GetBuffer(), 0, (int)received.Length); var max = options.Value.MaxResponseCharacters;
-        if (text.Length > max) text = text[..max] + $"\n[The answer was cut off after {max} characters. Ask for less, for example with a filter or a smaller page.]";
-        return new(context.Response.StatusCode, text);
+        // 4. The body, and a place for the answer.
+        using var body = new MemoryStream(BodyOf(tool, arguments));
+        AddBody(context, body);
+        using var answer = new MemoryStream();
+        context.Response.Body = answer;
+
+        // 5. Run the request through the application.
+        await RunAsync(application, context);
+
+        // 6. The status and the text of the answer.
+        var text = Encoding.UTF8.GetString(answer.GetBuffer(), 0, (int)answer.Length);
+        return new ApiAnswer(context.Response.StatusCode, Shorten(text));
     }
 
-    private static JsonElement? Find(IReadOnlyDictionary<string, JsonElement> arguments, string name)
+    /// <summary>The inputs that go in the query string: ?search=key. A list becomes the same name several times: ?tag=a&amp;tag=b.</summary>
+    private static QueryString QueryOf(ApiTool tool, IReadOnlyDictionary<string, JsonElement> arguments)
     {
-        if (arguments.TryGetValue(name, out var v)) return v.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? null : v;
-        foreach (var (key, value) in arguments) if (string.Equals(key, name, StringComparison.OrdinalIgnoreCase)) return value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? null : value;
-        return null;
+        var query = QueryString.Empty;
+        foreach (var parameter in tool.Parameters.Where(p => p.Place == ParameterPlace.Query))
+        {
+            var value = ValueOf(arguments, parameter.Name);
+            if (value is null)
+            {
+                continue;
+            }
+
+            if (value.Value.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in value.Value.EnumerateArray())
+                {
+                    query = query.Add(parameter.Name, TextOf(item));
+                }
+            }
+            else
+            {
+                query = query.Add(parameter.Name, TextOf(value.Value));
+            }
+        }
+
+        return query;
     }
 
-    private static string Text(JsonElement e) => e.ValueKind switch { JsonValueKind.String => e.GetString() ?? "", JsonValueKind.True => "true", JsonValueKind.False => "false", _ => e.GetRawText() };
+    /// <summary>The inputs that go in headers. A sign-in header is never among them: ToolDescriber leaves those out.</summary>
+    private static void AddHeaderInputs(ApiTool tool, IReadOnlyDictionary<string, JsonElement> arguments, HttpRequest request)
+    {
+        foreach (var parameter in tool.Parameters.Where(p => p.Place == ParameterPlace.Header))
+        {
+            var value = TextOf(arguments, parameter.Name);
+            if (value is not null)
+            {
+                request.Headers[parameter.Name] = value;
+            }
+        }
+    }
+
+    /// <summary>The input "body", as the JSON that the AI wrote. The application reads and checks it by its own rules.</summary>
+    private static byte[] BodyOf(ApiTool tool, IReadOnlyDictionary<string, JsonElement> arguments)
+    {
+        if (tool.BodyKey is null)
+        {
+            return [];
+        }
+
+        var value = ValueOf(arguments, tool.BodyKey);
+        return value is null ? [] : Encoding.UTF8.GetBytes(value.Value.GetRawText());
+    }
+
+    private static void AddBody(DefaultHttpContext context, MemoryStream body)
+    {
+        var hasBody = body.Length > 0;
+        context.Request.Body = body;
+
+        // With a real request, the web server says whether a body follows, and minimal API endpoints ask for that before they read one.
+        context.Features.Set<IHttpRequestBodyDetectionFeature>(new BodyDetection(hasBody));
+
+        if (hasBody)
+        {
+            context.Request.ContentType = "application/json";
+            context.Request.ContentLength = body.Length;
+        }
+    }
+
+    /// <summary>The scheme and host make the links right that the application writes into its answers. The addresses serve limits and logs that go by IP address.</summary>
+    private static void CopyAddress(HttpContext caller, DefaultHttpContext context)
+    {
+        context.Request.Scheme = caller.Request.Scheme;
+        context.Request.Host = caller.Request.Host;
+        context.Request.PathBase = caller.Request.PathBase;
+        context.Request.Protocol = caller.Request.Protocol;
+
+        context.Connection.RemoteIpAddress = caller.Connection.RemoteIpAddress;
+        context.Connection.RemotePort = caller.Connection.RemotePort;
+        context.Connection.LocalIpAddress = caller.Connection.LocalIpAddress;
+        context.Connection.LocalPort = caller.Connection.LocalPort;
+    }
+
+    /// <summary>
+    /// Passes on the caller's sign-in: the Authorization and Cookie headers. The application's own authentication reads them,
+    /// so the AI can do only what the caller may do.
+    /// </summary>
+    private void CopySignIn(HttpContext caller, HttpRequest request)
+    {
+        foreach (var header in options.Value.ForwardHeaders)
+        {
+            if (caller.Request.Headers.TryGetValue(header, out var value))
+            {
+                request.Headers[header] = value;
+            }
+        }
+    }
+
+    private async Task RunAsync(RequestDelegate application, DefaultHttpContext context)
+    {
+        // Code that asks for "the current request" must get the API request, not the MCP request around it.
+        var mcpRequest = currentRequest.HttpContext;
+        currentRequest.HttpContext = context;
+        try
+        {
+            await application(context);
+            await context.Response.CompleteAsync();
+        }
+        finally
+        {
+            currentRequest.HttpContext = mcpRequest;
+        }
+    }
+
+    /// <summary>An AI can hold a limited amount of text, so a very long answer is cut, with a note that says what to do.</summary>
+    private string Shorten(string text)
+    {
+        var longest = options.Value.MaxResponseCharacters;
+        if (text.Length <= longest)
+        {
+            return text;
+        }
+
+        return text[..longest] + $"\n[The answer was cut off after {longest} characters. Ask for less, for example with a filter or a smaller page.]";
+    }
+
+    /// <summary>The input with this name, or null when the AI did not give it. An AI may write "Id" for "id".</summary>
+    private static JsonElement? ValueOf(IReadOnlyDictionary<string, JsonElement> arguments, string name)
+    {
+        if (!arguments.TryGetValue(name, out var value))
+        {
+            var otherCase = arguments.Keys.FirstOrDefault(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase));
+            if (otherCase is null)
+            {
+                return null;
+            }
+
+            value = arguments[otherCase];
+        }
+
+        var isEmpty = value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined;
+        return isEmpty ? null : value;
+    }
+
+    /// <summary>The input with this name as text, or null when the AI did not give it.</summary>
+    private static string? TextOf(IReadOnlyDictionary<string, JsonElement> arguments, string name)
+    {
+        var value = ValueOf(arguments, name);
+        return value is null ? null : TextOf(value.Value);
+    }
+
+    /// <summary>A JSON value as text for an address or a header: "abc" becomes abc, and 1 stays 1.</summary>
+    private static string TextOf(JsonElement value)
+    {
+        return value.ValueKind switch
+        {
+            JsonValueKind.String => value.GetString() ?? "",
+            JsonValueKind.True => "true",
+            JsonValueKind.False => "false",
+            _ => value.GetRawText(),
+        };
+    }
+
+    private sealed class BodyDetection(bool hasBody) : IHttpRequestBodyDetectionFeature
+    {
+        public bool CanHaveBody => hasBody;
+    }
 }

@@ -17,6 +17,8 @@
   </PropertyGroup>
   <ItemGroup>
     <None Include="README.md" Pack="true" PackagePath="/" />
+    <!-- The page on which the tools are chosen, built into the DLL. -->
+    <EmbeddedResource Include="ToolsPage.html" LogicalName="EffortlessMCP.AspNetCore.ToolsPage.html" />
   </ItemGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

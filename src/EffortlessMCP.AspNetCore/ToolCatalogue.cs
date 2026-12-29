@@ -1,137 +1,202 @@
-using System.Text.Json;
-using System.Text.Json.Nodes;
-using System.Text.Json.Schema;
-using System.Text.Json.Serialization.Metadata;
-using System.Text.RegularExpressions;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Json;
-using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.AspNetCore.Mvc.Controllers;
-using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace EffortlessMCP.AspNetCore;
 
-internal enum ParameterPlace { Path, Query, Header }
-
-internal sealed record ApiParameter(string Name, ParameterPlace Place);
-
-/// <summary>One API endpoint as a tool.</summary>
-/// <param name="Route">The route template with a leading slash, for example /api/orders/{id}.</param>
-/// <param name="BodyKey">The name of the input that holds the request body, or null when the endpoint takes none.</param>
-internal sealed record ApiTool(string Name, string Title, string Description, string Method, string Route, IReadOnlyList<ApiParameter> Parameters, string? BodyKey, JsonElement InputSchema)
-{
-    public bool ReadOnly => Method == "GET";
-    public bool Destructive => Method == "DELETE";
-}
-
 /// <summary>
-/// The tools of this application. They come from the list of endpoints that ASP.NET Core keeps itself, which is also where Swagger gets them,
-/// so no OpenAPI document is needed.
+/// The tools of this application. They come from the list of endpoints that ASP.NET Core keeps itself,
+/// which is also where Swagger gets them, so no OpenAPI document is needed.
 /// </summary>
-internal sealed partial class ToolCatalogue(IApiDescriptionGroupCollectionProvider api, IOptions<EffortlessMcpOptions> options, IOptions<JsonOptions> json, IOptions<Microsoft.AspNetCore.Mvc.JsonOptions> controllerJson, ILogger<ToolCatalogue> log)
+internal sealed partial class ToolCatalogue(
+    IApiDescriptionGroupCollectionProvider api,
+    IOptions<EffortlessMcpOptions> options,
+    IOptions<JsonOptions> minimalApiJson,
+    IOptions<Microsoft.AspNetCore.Mvc.JsonOptions> controllerJson,
+    IHostEnvironment environment,
+    ILogger<ToolCatalogue> log)
 {
-    private static readonly JsonSchemaExporterOptions Exporter = new() { TreatNullObliviousAsNonNullable = true };
-    private IReadOnlyDictionary<string, ApiTool>? _tools;
+    /// <summary>What <see cref="Build"/> makes: the tools, every endpoint for the page, and whether a tools file was read.</summary>
+    private sealed record Catalogue(IReadOnlyDictionary<string, ApiTool> Tools, IReadOnlyList<EndpointChoice> Endpoints, bool FromFile);
 
-    /// <summary>Read on first use, when every endpoint has been mapped.</summary>
-    public IReadOnlyDictionary<string, ApiTool> Tools => _tools ??= Build();
+    private volatile Catalogue? _catalogue;
 
-    private Dictionary<string, ApiTool> Build()
+    /// <summary>Made on first use, when every endpoint has been mapped, and again after <see cref="Save"/>.</summary>
+    private Catalogue Current => _catalogue ??= Build();
+
+    /// <summary>The tools, by name.</summary>
+    public IReadOnlyDictionary<string, ApiTool> Tools => Current.Tools;
+
+    /// <summary>Every API endpoint, tool or not, for the page on which the tools are chosen.</summary>
+    public IReadOnlyList<EndpointChoice> Endpoints => Current.Endpoints;
+
+    /// <summary>True when the choice of tools comes from the tools file.</summary>
+    public bool FromFile => Current.FromFile;
+
+    /// <summary>The tools file, next to appsettings.json.</summary>
+    public string FilePath => Path.Combine(environment.ContentRootPath, options.Value.ToolsFile);
+
+    /// <summary>Writes the ticks of the page to the tools file, and makes the list of tools again.</summary>
+    /// <returns>The number of tools.</returns>
+    public int Save(IReadOnlyDictionary<string, bool> ticks)
     {
-        var o = options.Value; var own = o.Path.TrimEnd('/');
-        // The application also reads a number that was sent as text. A tool should ask for a plain number.
-        static JsonSerializerOptions ForSchemas(JsonSerializerOptions source) => new(source) { NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict, TypeInfoResolver = source.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver() };
-        // Controllers and minimal API endpoints each have their own JSON settings, for example for the names of fields and for enums.
-        var minimal = ForSchemas(json.Value.SerializerOptions); var controllers = ForSchemas(controllerJson.Value.JsonSerializerOptions);
-        var tools = new Dictionary<string, ApiTool>(StringComparer.Ordinal); var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase); var seen = 0;
-        foreach (var d in api.ApiDescriptionGroups.Items.SelectMany(g => g.Items))
+        // Only endpoints that exist are written, whatever was sent. One whose state is fixed elsewhere is left out.
+        var canBeTicked = Endpoints.Where(endpoint => endpoint.Fixed is null);
+        ToolFile.Write(FilePath, canBeTicked, ticks);
+
+        _catalogue = null;
+        return Tools.Count;
+    }
+
+    private Catalogue Build()
+    {
+        var settings = options.Value;
+
+        // The ticks of the page, if somebody has saved them.
+        var file = ToolFile.Read(FilePath, out var problem);
+        if (problem is not null)
         {
-            if (d.HttpMethod is not { } m || d.RelativePath is null) continue;
-            var method = m.ToUpperInvariant(); if (method is not ("GET" or "POST" or "PUT" or "PATCH" or "DELETE")) continue;
-            // /api/orders/{id:int} becomes /api/orders/{id}: the rule is the application's business, the name is the tool's.
-            var route = RouteParameter().Replace("/" + d.RelativePath.Split('?')[0].TrimStart('/'), x => "{" + x.Groups["name"].Value + (x.Value.Contains('?', StringComparison.Ordinal) ? "?" : "") + "}");
-            if (route.Equals(own, StringComparison.OrdinalIgnoreCase) || route.StartsWith(own + "/", StringComparison.OrdinalIgnoreCase)) continue;
-            seen++; var name = Unique(NameOf(d, method, route), names);
-            if (!Selected(o, name, method, route)) continue;
-            if (Describe(d, name, method, route, d.ActionDescriptor is ControllerActionDescriptor ? controllers : minimal) is { } tool) tools[name] = tool; else Skipped(log, method, route);
+            Unreadable(log, FilePath, problem);
         }
-        Built(log, tools.Count, seen);
-        return tools;
+
+        // Controllers and minimal API endpoints each have their own JSON settings, for example for the names of fields.
+        var minimalApiSchemas = ToolDescriber.ForSchemas(minimalApiJson.Value.SerializerOptions);
+        var controllerSchemas = ToolDescriber.ForSchemas(controllerJson.Value.JsonSerializerOptions);
+
+        // Every API endpoint of the application, as ASP.NET Core describes it.
+        var endpoints = api.ApiDescriptionGroups.Items
+            .SelectMany(group => group.Items)
+            .Where(IsApiEndpoint)
+            .ToList();
+
+        // Once one endpoint is marked as a tool in the code, endpoints without a mark are no longer tools by themselves.
+        var anyMarked = endpoints.Any(endpoint => ToolRules.MarkOf(endpoint) == true);
+        var onDevelopersComputer = environment.IsDevelopment();
+
+        var tools = new Dictionary<string, ApiTool>(StringComparer.Ordinal);
+        var rows = new List<EndpointChoice>();
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var endpoint in endpoints)
+        {
+            var method = endpoint.HttpMethod!.ToUpperInvariant();
+            var route = RouteTemplate.Clean(endpoint.RelativePath!);
+            var name = Unique(ToolDescriber.NameOf(endpoint, method, route), usedNames);
+            var mark = ToolRules.MarkOf(endpoint);
+
+            // The tool, or null for an endpoint that cannot be called yet.
+            var schemas = endpoint.ActionDescriptor is ControllerActionDescriptor ? controllerSchemas : minimalApiSchemas;
+            var tool = ToolDescriber.Describe(endpoint, name, method, route, schemas, settings.ForwardHeaders);
+
+            // Do the marks, the file and the settings want it as a tool?
+            var wanted = ToolRules.IsTool(settings, name, method, route, mark, anyMarked, file, onDevelopersComputer);
+            if (wanted && tool is not null)
+            {
+                tools[name] = tool;
+            }
+            else if (wanted)
+            {
+                Skipped(log, method, route);
+            }
+
+            var isTool = wanted && tool is not null;
+            var whyFixed = WhyFixed(settings, tool, mark, name, method, route);
+            rows.Add(new EndpointChoice($"{method} {route}", method, route, name, ToolDescriber.SummaryOf(endpoint), isTool, whyFixed));
+        }
+
+        Built(log, tools.Count, rows.Count);
+
+        // Say so when the choice of tools needs somebody's attention.
+        var nothingChosen = file is null && !anyMarked;
+        if (nothingChosen && !onDevelopersComputer)
+        {
+            NothingChosen(log, settings.ToolsFile);
+        }
+
+        var changing = tools.Values.Count(tool => !tool.ReadOnly);
+        if (changing > 0)
+        {
+            ChangesOffered(log, changing);
+        }
+
+        return new Catalogue(tools, rows, file is not null);
     }
 
-    /// <summary>Endpoints that read are tools unless excluded. One that changes data needs <see cref="EffortlessMcpOptions.AllowChanges"/>, or an entry that names it exactly.</summary>
-    private static bool Selected(EffortlessMcpOptions o, string name, string method, string route)
+    /// <summary>True for an endpoint that can be a tool: it has one of the five usual methods, and it is not the MCP endpoint itself.</summary>
+    private bool IsApiEndpoint(ApiDescription endpoint)
     {
-        var full = $"{method} {route}";
-        bool Matches(string p) => Like(p, name) || Like(p, route) || Like(p, full);
-        bool Names(string p) => string.Equals(p, name, StringComparison.OrdinalIgnoreCase) || p.StartsWith(method + " ", StringComparison.OrdinalIgnoreCase) && Like(p, full);
-        if (o.Exclude.Any(Matches)) return false;
-        if (method == "GET" || o.AllowChanges) return o.Include.Count == 0 || o.Include.Any(Matches);
-        return o.Include.Any(Names);
+        if (endpoint.HttpMethod is null || endpoint.RelativePath is null)
+        {
+            return false;
+        }
+
+        var method = endpoint.HttpMethod.ToUpperInvariant();
+        if (method is not ("GET" or "POST" or "PUT" or "PATCH" or "DELETE"))
+        {
+            return false;
+        }
+
+        var route = RouteTemplate.Clean(endpoint.RelativePath);
+        var mcp = options.Value.Path.TrimEnd('/');
+        var isMcpEndpoint = route.Equals(mcp, StringComparison.OrdinalIgnoreCase) || route.StartsWith(mcp + "/", StringComparison.OrdinalIgnoreCase);
+        return !isMcpEndpoint;
     }
 
-    private static bool Like(string pattern, string text) => Regex.IsMatch(text, "^" + Regex.Escape(pattern.Trim()).Replace("\\*", ".*", StringComparison.Ordinal) + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    /// <summary>The name that the developer gave the endpoint, or the controller and action, or the method and the path.</summary>
-    private static string NameOf(ApiDescription d, string method, string route)
+    /// <summary>Why the page cannot change the tick of an endpoint, or null when it can.</summary>
+    private static string? WhyFixed(EffortlessMcpOptions settings, ApiTool? tool, bool? mark, string name, string method, string route)
     {
-        var given = d.ActionDescriptor.EndpointMetadata.OfType<IEndpointNameMetadata>().LastOrDefault()?.EndpointName;
-        var raw = given ?? (d.ActionDescriptor is ControllerActionDescriptor c ? $"{c.ControllerName}_{c.ActionName}" : $"{method}_{route}".ToLowerInvariant());
-        var clean = NotInName().Replace(raw, "_").Trim('_'); if (clean.Length == 0) clean = "tool";
-        return clean.Length > 60 ? clean[..60].TrimEnd('_') : clean;
+        if (tool is null)
+        {
+            return "It takes a form or a file, which is not supported yet.";
+        }
+
+        if (mark == true)
+        {
+            return "Marked as a tool in the code.";
+        }
+
+        if (mark == false)
+        {
+            return "Kept out in the code.";
+        }
+
+        if (ToolRules.IsExcluded(settings, name, method, route))
+        {
+            return "Kept out by the Exclude setting.";
+        }
+
+        return null;
     }
 
-    private static string Unique(string name, HashSet<string> taken)
+    /// <summary>Two endpoints must not have the same tool name. The second becomes name_2, the third name_3.</summary>
+    private static string Unique(string name, HashSet<string> usedNames)
     {
-        var unique = name; for (var i = 2; !taken.Add(unique); i++) unique = $"{name}_{i}";
+        var unique = name;
+        var number = 2;
+        while (!usedNames.Add(unique))
+        {
+            unique = $"{name}_{number}";
+            number++;
+        }
+
         return unique;
     }
 
-    /// <returns>Null for an endpoint that this version cannot call: one that takes a form or a file.</returns>
-    private static ApiTool? Describe(ApiDescription d, string name, string method, string route, JsonSerializerOptions schemas)
-    {
-        var properties = new JsonObject(); var required = new JsonArray(); var parameters = new List<ApiParameter>(); ApiParameterDescription? body = null;
-        var inRoute = RouteParameter().Matches(route).Select(x => x.Groups["name"].Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var p in d.ParameterDescriptions)
-        {
-            var from = p.Source.Id;
-            if (from is "Services" or "Special") continue;
-            if (from is "Form" or "FormFile") return null;
-            if (from == "Body") { body = p; continue; }
-            var place = inRoute.Contains(p.Name) ? ParameterPlace.Path : from == "Header" ? ParameterPlace.Header : ParameterPlace.Query;
-            if (from == "Path" && place != ParameterPlace.Path || properties.ContainsKey(p.Name)) continue;
-            properties[p.Name] = Schema(p.Type, schemas, p.ModelMetadata?.Description); parameters.Add(new(p.Name, place));
-            if (p.IsRequired || place == ParameterPlace.Path) required.Add((JsonNode)p.Name);
-        }
-        // A value in the path that the endpoint does not declare is still needed to build the address.
-        foreach (var missing in inRoute.Where(n => !properties.ContainsKey(n)).ToList()) { properties[missing] = new JsonObject { ["type"] = "string" }; parameters.Add(new(missing, ParameterPlace.Path)); required.Add((JsonNode)missing); }
-        string? bodyKey = null;
-        if (body is not null) { bodyKey = properties.ContainsKey("body") ? "requestBody" : "body"; properties[bodyKey] = Schema(body.Type, schemas, "The request body."); if (body.IsRequired) required.Add((JsonNode)bodyKey); }
+    [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "EffortlessMCP offers {Tools} of {Endpoints} API endpoints as tools.")]
+    private static partial void Built(ILogger log, int tools, int endpoints);
 
-        var schema = new JsonObject { ["type"] = "object", ["properties"] = properties }; if (required.Count > 0) schema["required"] = required;
-        using var parsed = JsonDocument.Parse(schema.ToJsonString());
-        var meta = d.ActionDescriptor.EndpointMetadata; var summary = meta.OfType<IEndpointSummaryMetadata>().LastOrDefault()?.Summary; var details = meta.OfType<IEndpointDescriptionMetadata>().LastOrDefault()?.Description;
-        var text = string.Join(" ", new[] { summary, details }.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!.Trim()));
-        return new(name, string.IsNullOrWhiteSpace(summary) ? name : summary.Trim(), text.Length > 0 ? $"{text}\n{method} {route}" : $"{method} {route}", method, route, parameters, bodyKey, parsed.RootElement.Clone());
-    }
+    [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "EffortlessMCP left out {Method} {Route}: it takes a form or a file, which is not supported yet.")]
+    private static partial void Skipped(ILogger log, string method, string route);
 
-    /// <summary>The form of a value as JSON Schema, by the same rules that the application uses to read and write JSON. A type that has no such form may hold anything.</summary>
-    private static JsonNode Schema(Type? type, JsonSerializerOptions schemas, string? description)
-    {
-        JsonNode node;
-        try { node = type is null ? new JsonObject() : JsonSchemaExporter.GetJsonSchemaAsNode(schemas, Nullable.GetUnderlyingType(type) ?? type, Exporter); }
-        catch (Exception e) when (e is NotSupportedException or InvalidOperationException or ArgumentException) { node = new JsonObject(); }
-        if (node is JsonObject o && !string.IsNullOrWhiteSpace(description) && !o.ContainsKey("description")) o["description"] = description;
-        return node;
-    }
+    [LoggerMessage(EventId = 4, Level = LogLevel.Warning, Message = "EffortlessMCP offers no tools, because none were chosen. Run the application on your own computer, open the page /mcp/tools, tick the tools and save. Then deploy the file {File} with the application.")]
+    private static partial void NothingChosen(ILogger log, string file);
 
-    [GeneratedRegex("[^A-Za-z0-9]+")] private static partial Regex NotInName();
-    /// <summary>{id}, {id:int}, {id?}, {*rest}</summary>
-    [GeneratedRegex(@"\{\*{0,2}(?<name>[^}:=?]+)[^}]*\}")] internal static partial Regex RouteParameter();
+    [LoggerMessage(EventId = 5, Level = LogLevel.Information, Message = "{Tools} of the tools can change data. The sign-in and the permissions of your API decide who may use them.")]
+    private static partial void ChangesOffered(ILogger log, int tools);
 
-    [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "EffortlessMCP offers {Tools} of {Endpoints} API endpoints as tools.")] private static partial void Built(ILogger log, int tools, int endpoints);
-    [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "EffortlessMCP left out {Method} {Route}: it takes a form or a file, which is not supported yet.")] private static partial void Skipped(ILogger log, string method, string route);
+    [LoggerMessage(EventId = 3, Level = LogLevel.Error, Message = "EffortlessMCP cannot read {File}, so it offers no tools: {Reason}")]
+    private static partial void Unreadable(ILogger log, string file, string reason);
 }

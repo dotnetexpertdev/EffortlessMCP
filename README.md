@@ -16,7 +16,9 @@ builder.Services.AddEffortlessMcp();   // before builder.Build()
 app.MapEffortlessMcp();                // after the other Map... calls
 ```
 
-Without settings, every endpoint that reads (GET) becomes a tool, and none that changes data. Settings, names and descriptions, and how to connect an AI application are in the [package's page](src/EffortlessMCP.AspNetCore/README.md). The full guide is [here](docs/How-It-Works.md).
+Start the application on your computer and open `/mcp/tools` in the browser. Tick the endpoints that an AI may use, and save. Your choice is kept in `mcp-tools.json`, which is deployed with the application.
+
+The short guide is on the [package's page](src/EffortlessMCP.AspNetCore/README.md). The full guide, with how it works inside, is [here](docs/How-It-Works.md).
 
 The package is not on NuGet yet. Until then, refer to the project: `<ProjectReference Include="...\src\EffortlessMCP.AspNetCore\EffortlessMCP.AspNetCore.csproj" />`, or make the package yourself with `dotnet pack src\EffortlessMCP.AspNetCore -o artifacts\packages`.
 
@@ -41,9 +43,10 @@ Ask "Use sample-api to list the products." In VS Code, F5 starts the sample unde
 
 ## Good to know
 
+- **Nothing is offered unless you chose it.** On a server, only the endpoints that you ticked are tools. Only on your own computer, and only until you save, every endpoint that reads (GET) is a tool, so that you can try it at once.
 - **The AI acts as the caller.** The `Authorization` and `Cookie` headers of the AI application are passed on to your endpoints, so your own sign-in and permissions decide what it may do.
-- **Changing data is off** until you allow it, for all endpoints or for single ones.
-- **Keep the list of tools short.** An AI chooses badly among hundreds of tools. Use `Include` for a large API.
+- **Nobody else can use the page.** It exists only in the Development environment and answers only a browser on the same computer.
+- **Keep the list of tools short.** An AI chooses badly among hundreds of tools.
 - **The AI reads the answers of your API.** Use test data while you try it.
 
 ## For developers

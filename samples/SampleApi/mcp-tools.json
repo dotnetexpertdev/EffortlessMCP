@@ -1,0 +1,9 @@
+{
+  "GET /api/me": true,
+  "GET /api/orders": true,
+  "GET /api/orders/{id}": true,
+  "GET /api/products": true,
+  "POST /api/products": false,
+  "DELETE /api/products/{id}": false,
+  "GET /api/products/{id}": true
+}

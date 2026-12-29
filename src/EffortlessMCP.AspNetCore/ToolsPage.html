@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP tools</title>
+<style>
+  :root { color-scheme: light dark; --line: #d0d7de; --soft: #f6f8fa; --text: #1f2328; --dim: #656d76; --accent: #0969da; --warn: #9a6700; --warnbg: #fff8c5; }
+  @media (prefers-color-scheme: dark) { :root { --line: #30363d; --soft: #161b22; --text: #e6edf3; --dim: #8b949e; --accent: #58a6ff; --warn: #d29922; --warnbg: #2b2412; } body { background: #0d1117; } }
+  body { font: 15px/1.5 system-ui, "Segoe UI", sans-serif; color: var(--text); margin: 0; }
+  main { max-width: 1040px; margin: 0 auto; padding: 28px 20px 96px; }
+  h1 { font-size: 24px; margin: 0 0 6px; }
+  h2 { font-size: 18px; margin: 36px 0 6px; }
+  code { font: 13px ui-monospace, Consolas, monospace; background: var(--soft); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+  code.block { flex: 1; padding: 8px 10px; word-break: break-all; }
+  p { margin: 0 0 14px; color: var(--dim); }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 18px 0 12px; }
+  input[type=search] { flex: 1; min-width: 220px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: transparent; color: inherit; }
+  button { font: inherit; padding: 7px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); color: inherit; cursor: pointer; }
+  button.main { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr.off td { color: var(--dim); }
+  td.tick { width: 28px; } td.tick input { width: 17px; height: 17px; margin-top: 3px; }
+  .method { display: inline-block; min-width: 56px; text-align: center; font: 600 12px ui-monospace, Consolas, monospace; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--line); }
+  .GET { color: #1a7f37; } .POST { color: #0969da; } .PUT, .PATCH { color: #9a6700; } .DELETE { color: #cf222e; }
+  .route { font-family: ui-monospace, Consolas, monospace; font-size: 14px; word-break: break-all; }
+  .name { color: var(--dim); font-size: 13px; }
+  .note { display: inline-block; font-size: 12px; padding: 1px 7px; border-radius: 10px; background: var(--warnbg); color: var(--warn); margin-left: 6px; }
+  .fixed { font-size: 13px; color: var(--dim); font-style: italic; }
+  footer { position: fixed; left: 0; right: 0; bottom: 0; background: var(--soft); border-top: 1px solid var(--line); }
+  footer div { max-width: 1040px; margin: 0 auto; padding: 12px 20px; display: flex; gap: 14px; align-items: center; }
+  #status { flex: 1; color: var(--dim); }
+</style>
+</head>
+<body>
+<main>
+  <h1>MCP tools</h1>
+  <p>Tick the endpoints that AI applications may use as tools, then save. An AI chooses best among a short list, and reads the summary to decide.</p>
+  <p id="state"></p>
+  <div class="bar">
+    <input id="filter" type="search" placeholder="Filter by path, name or summary" autofocus>
+    <button id="reads">Tick all that read (GET)</button>
+    <button id="none">Untick all</button>
+  </div>
+  <table>
+    <thead><tr><th></th><th>Endpoint</th><th>Tool name and summary</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <h2>Connect an AI application</h2>
+  <p>The MCP endpoint of this application is <code id="address"></code>. To use it from Claude Code, run this command:</p>
+  <div class="bar"><code id="command" class="block"></code><button id="copy">Copy</button></div>
+  <p>If your API needs a sign-in, add <code>--header "Authorization: Bearer &lt;token&gt;"</code>. The AI can then do only what that caller may do.</p>
+</main>
+<footer><div><span id="status"></span><button id="save" class="main">Save</button></div></footer>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+  const data = JSON.parse(document.getElementById('data').textContent);
+  const rows = document.getElementById('rows'), status = document.getElementById('status'), save = document.getElementById('save');
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  let changed = false;
+
+  for (const e of data.endpoints) {
+    const tr = el('tr'); e.row = tr;
+    const box = el('input'); box.type = 'checkbox'; box.checked = e.isTool; box.disabled = e.fixed !== null; e.box = box;
+    box.addEventListener('change', () => { changed = true; show(); });
+    tr.append(el('td', 'tick')); tr.firstChild.append(box);
+    const where = el('td'); where.append(el('span', 'method ' + e.method, e.method), ' ', el('span', 'route', e.route));
+    if (e.method !== 'GET') where.append(el('span', 'note', 'changes data'));
+    const what = el('td'); what.append(el('div', '', e.summary || 'No summary: an AI cannot tell what this does.'), el('div', 'name', e.name));
+    if (!e.summary) what.firstChild.className = 'fixed';
+    if (e.fixed) what.append(el('div', 'fixed', e.fixed));
+    tr.append(where, what); rows.append(tr);
+  }
+
+  function show() {
+    let on = 0;
+    for (const e of data.endpoints) { e.row.classList.toggle('off', !e.box.checked); if (e.box.checked) on++; }
+    status.textContent = on + ' of ' + data.endpoints.length + ' endpoints are tools.' + (changed ? ' Not saved yet.' : '');
+    save.disabled = !changed && data.saved;
+  }
+  document.getElementById('state').textContent = data.saved
+    ? 'This choice is saved in ' + data.file + ', next to appsettings.json. Keep that file with your project: the application reads it wherever it runs.'
+    : 'Nothing is saved yet. The ticks show what is offered on this computer: every endpoint that reads. Anywhere else, the application offers no tools until you save. Save writes your choice to ' + data.file + '.';
+  document.getElementById('filter').addEventListener('input', ev => {
+    const q = ev.target.value.trim().toLowerCase();
+    for (const e of data.endpoints) e.row.hidden = q && !(e.key + ' ' + e.name + ' ' + e.summary).toLowerCase().includes(q);
+  });
+  const each = pick => { for (const e of data.endpoints) if (!e.box.disabled && !e.row.hidden) e.box.checked = pick(e); changed = true; show(); };
+  document.getElementById('reads').addEventListener('click', () => each(e => e.method === 'GET' || e.box.checked));
+  document.getElementById('none').addEventListener('click', () => each(() => false));
+  save.addEventListener('click', async () => {
+    const chosen = {}; for (const e of data.endpoints) if (!e.box.disabled) chosen[e.key] = e.box.checked;
+    save.disabled = true; status.textContent = 'Saving...';
+    try {
+      const r = await fetch(data.path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(chosen) });
+      const answer = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(answer.message || 'The application answered with status ' + r.status + '.');
+      changed = false; data.saved = true; show();
+      status.textContent = 'Saved: ' + answer.tools + ' tools. Reconnect your AI application to see the new list.';
+      document.getElementById('state').textContent = 'This choice is saved in ' + data.file + ', next to appsettings.json. Keep that file with your project: the application reads it wherever it runs.';
+    } catch (e) { status.textContent = 'Not saved. ' + e.message; save.disabled = false; }
+  });
+  const address = location.origin + data.mcp;
+  const command = 'claude mcp add --transport http my-api ' + address;
+  document.getElementById('address').textContent = address;
+  document.getElementById('command').textContent = command;
+  document.getElementById('copy').addEventListener('click', async ev => {
+    await navigator.clipboard.writeText(command);
+    ev.target.textContent = 'Copied';
+  });
+  window.addEventListener('beforeunload', ev => { if (changed) ev.preventDefault(); });
+  show();
+</script>
+</body>
+</html>
