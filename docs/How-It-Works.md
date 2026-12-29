@@ -38,18 +38,20 @@ The package is not on NuGet yet. Use one of these:
 
 ```xml
 <ItemGroup>
-  <ProjectReference Include="C:\Work\EffortlessMCP\src\EffortlessMCP.AspNetCore\EffortlessMCP.AspNetCore.csproj" />
+  <ProjectReference Include="<path to this repository>\src\EffortlessMCP.AspNetCore\EffortlessMCP.AspNetCore.csproj" />
 </ItemGroup>
 ```
 
-This path exists on one computer only. A build on another computer, in Docker or in CI will not find it.
+A build on another computer, in Docker or in CI needs the repository at the same path.
 
 **A package from a folder:**
 
 ```
-dotnet pack C:\Work\EffortlessMCP\src\EffortlessMCP.AspNetCore -o C:\Work\EffortlessMCP\artifacts\packages
-dotnet add package EffortlessMCP.AspNetCore --version 0.1.0 --source C:\Work\EffortlessMCP\artifacts\packages
+dotnet pack src\EffortlessMCP.AspNetCore -c Release -o artifacts\packages
+dotnet add package EffortlessMCP.AspNetCore --version 0.1.0 --source <path to this repository>\artifacts\packages
 ```
+
+The first line is run in this repository, the second in your application.
 
 NuGet keeps a copy of each version it has seen. If you pack again with the same version number, the application keeps the old copy. Raise `<Version>` in `Directory.Build.props` first.
 

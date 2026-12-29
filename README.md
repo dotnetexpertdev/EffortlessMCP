@@ -52,5 +52,3 @@ Ask "Use sample-api to list the products." In VS Code, F5 starts the sample unde
 |---|---|
 | `src/EffortlessMCP.AspNetCore` | The package |
 | `samples/SampleApi` | A small API to try it with |
-
-An earlier version of EffortlessMCP was a separate gateway with its own database. It is in the history of this repository, up to commit `61d431f`.
